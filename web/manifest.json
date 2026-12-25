@@ -6,7 +6,7 @@
   "background_color": "#dad7ce",
   "theme_color": "#45484d",
   "description": "Deliveries for small shops with their own drivers.",
-  "orientation": "portrait-primary",
+  "orientation": "any",
   "prefer_related_applications": false,
   "icons": [
     {
