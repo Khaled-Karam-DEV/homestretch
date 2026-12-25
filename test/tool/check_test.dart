@@ -11,7 +11,8 @@ void main() {
       '${'github_'}pat_${'a1B2' * 6}',
       '${'sk-'}ant-${'a1B2' * 6}',
       '${'postgres:'}//app:hunter2@db.example.com/app',
-      '${'D:'}${r'\'}porgraming${r'\'}x',
+      '${'D:'}${r'\'}work${r'\'}x',
+      '${'E:'}/any/folder',
       '${'/Us'}ers/someone/x',
     ]) {
       expect(problemsIn('x = $planted'), hasLength(1), reason: planted);

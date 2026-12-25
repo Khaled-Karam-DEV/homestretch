@@ -185,7 +185,7 @@ final _secret = RegExp(
   r'sb_secret_\w{8,}|postgres(ql)?://[^\s:/]+:[^\s@]+@(?!127\.0\.0\.1|localhost)|'
   r'AIza[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|BEGIN [A-Z ]*PRIVATE KEY',
 );
-final _path = RegExp(r'\b[a-zA-Z]:[\\/]+(users|porgraming|projects)[\\/]|/(home|users)/[a-z]+/', caseSensitive: false);
+final _path = RegExp(r'\b[a-zA-Z]:[\\/]+[\w.-]+[\\/]+[\w.-]|/(home|users)/[a-z]+/', caseSensitive: false);
 
 List<String> problemsIn(String text) => [
   if (_secret.hasMatch(text)) 'looks like it holds a secret',

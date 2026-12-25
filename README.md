@@ -22,18 +22,18 @@ Deliveries for small shops with their own drivers: the driver's whole round beco
 
 - **The driver** sets off, and the winding route on the map uncurls into one street. The next turn, the door number, the note and the cash are painted on the road ahead. A photo closes the door and is laid on the road there.
 - **The shop** puts orders on the shelf, hands them to a driver, sees the vans move, and sees each photo with its time and how far from the door it was taken.
-- **The customer** opens a link: how many doors before theirs, the van on the map, and in the end the photo. Until they are next, the van is only shown roughly, so nobody learns where the neighbours live.
+- **The customer** opens a link: how many doors before theirs, the van on the map, and in the end the photo. Until they are next, the van is only shown roughly, so nobody can read the neighbours' doors from it.
 - **No signal?** The driver carries on. Each delivery is written to the phone, read back, and only then called saved. It is sent when the signal returns, and sending it twice changes nothing.
 - **A demo that drives itself.** One tap opens an invented shop in the real town of Kinsale, with all three views. It needs no sign-up, no GPS and no connection.
 
 ## Run it
 
-You need Flutter 3.44.
+You need Flutter 3.44.2 or newer.
 
 ```sh
 flutter pub get
 flutter run              # an Android phone or emulator
-flutter run -d chrome    # the web
+flutter run -d chrome --no-web-resources-cdn    # the web
 ```
 
 Without keys the app holds the demo only.
@@ -44,7 +44,7 @@ This needs Docker and the Supabase command line tool.
 
 ```sh
 npx supabase start       # a Supabase on this computer; prints its address and its publishable key
-flutter run -d chrome --dart-define=SUPABASE_URL=http://127.0.0.1:55441 --dart-define=SUPABASE_KEY=<the publishable key>
+flutter run -d chrome --no-web-resources-cdn --dart-define=SUPABASE_URL=http://127.0.0.1:55441 --dart-define=SUPABASE_KEY=<the publishable key>
 ```
 
 An Android emulator reaches this computer at `http://10.0.2.2:55441`. With `--dart-define=PAGE_URL=<where the web version is>` the shop can copy a link for each customer.
@@ -60,7 +60,7 @@ One migration in `supabase/migrations`. No table can be read or written directly
 - An order can only be "delivered" if a row with its photo exists. That is a foreign key.
 - An order, its photo and its place are deleted 90 days after it is done, the next time any shop looks at its day.
 - An order can lie in one van only, and its cash can be taken once. Those are primary keys.
-- Every act carries an id made on the phone. A repeated act gets its first answer back.
+- Every act carries an id made on the phone. An act that was accepted is never done twice: sent again, it gets the same answer.
 
 ## Tests
 
@@ -79,11 +79,12 @@ The demo keeps its rules in Dart and the real side keeps them in SQL, so one lis
 
 - **No iPhone version was built or tested.** Flutter could make one; this project never tried.
 - Android was tested on an emulator, not on a real phone on a real round.
+- The driver's app sends the van's place only while it is open on the screen. With another app in front or the screen off, the shop sees the last place, and saved deliveries may wait until the app is open again.
 - The shop, the people and the orders are invented. The streets are real, and the demo shows no house numbers. Demo photos are drawings.
 - Nothing deletes a whole shop, or the names of its drivers. That would have to come before a real shop used it.
 - The web version brings its own fonts. For letters they do not have, such as Arabic, Flutter fetches a font from Google.
 - The map covers one town per file, and routes are worked out from OpenStreetMap streets. There is no live traffic.
-- The shop's first code is the key to the shop. Write it down: there is no e-mail to get it back. It puts every other phone out.
+- The shop's first code is the key to the shop. Write it down: there is no e-mail to get it back. Whoever uses it puts the shop's other phones out; the drivers stay.
 - If Android closes the app while the camera is open, the photo has to be taken again. The app does not guess which door a found photo belongs to.
 - The time of a photo comes from the phone, because it may be taken without a signal. A clock that is wrong is put right when the photo is sent, but not if somebody changes the clock in between.
 - A customer's link opens the web version, also when the app is installed.
