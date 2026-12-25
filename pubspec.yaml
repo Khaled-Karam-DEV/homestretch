@@ -37,3 +37,7 @@ flutter:
     - family: Overpass
       fonts:
         - asset: assets/fonts/Overpass.ttf
+    # Flutter's web engine fetches a font of this name from Google unless the app has one.
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/Overpass.ttf

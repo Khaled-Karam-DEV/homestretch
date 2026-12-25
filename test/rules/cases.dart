@@ -224,6 +224,39 @@ void rules(Future<World> Function() open) {
       await yes(ife, SetOff(r.id));
       await no(ife, SetOff(r.id), Refusal.alreadyDone);
     });
+    test('left when the phone says it did, though the signal came back only later', () async {
+      await yes(boss, HandOut(await add(), ife));
+      final open = await roundOf(ife);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      final left = DateTime.now();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      final taken = DateTime.now();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await yes(ife, SetOff(open.id, at: left));
+      final l = await w.load(ife);
+      expect(l.round!.setOffAt!.difference(left).inMilliseconds.abs(), lessThan(5));
+      await yes(ife, aDelivery(l.orders.single.id, taken: taken));
+      expect((await see(l.orders.single.id)).takenAt!.difference(taken).inMilliseconds.abs(), lessThan(5));
+    });
+    test('cannot have left before it was opened, nor later than now', () async {
+      final start = DateTime.now().subtract(const Duration(minutes: 1));
+      for (final (who, clock) in [(ife, DateTime(2020)), (tomasz, DateTime(2099))]) {
+        await yes(boss, HandOut(await add(), who));
+        await yes(who, SetOff((await roundOf(who)).id, at: clock));
+        final t = (await roundOf(who)).setOffAt!;
+        expect(t.isAfter(start) && t.isBefore(DateTime.now().add(const Duration(minutes: 1))), isTrue);
+      }
+    });
+    test('its cash is owed until the next one leaves', () async {
+      final [a] = await out(ife, 1, cash: 2340);
+      await yes(ife, aDelivery(a, cash: 2340));
+      expect([(await roundOf(ife)).takings, (await w.load(ife)).owed], [2340, 0]);
+      await yes(boss, HandOut(await add(), ife));
+      expect([(await roundOf(ife)).takings, (await w.load(ife)).owed], [0, 2340]);
+      expect((await w.load(tomasz)).owed, 0);
+      await yes(ife, SetOff((await roundOf(ife)).id));
+      expect((await w.load(ife)).owed, 0);
+    });
     test('a driver with a round cannot be let go; without one, their phone is out', () async {
       final [o] = await out(ife, 1);
       await no(boss, LetGo(ife), Refusal.stillOut);

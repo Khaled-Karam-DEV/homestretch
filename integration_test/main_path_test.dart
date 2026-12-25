@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homestretch/main.dart' as app;
@@ -45,4 +46,29 @@ void main() {
     await t.scrollUntilVisible(find.text('€23.40 in cash'), 150, scrollable: find.byType(Scrollable).first);
     expect(find.text('€23.40 in cash'), findsOneWidget);
   });
+
+  // In a browser a view with nothing to focus on holds the keyboard for ever.
+  testWidgets('Tab goes through the three views and comes out again', (t) async {
+    await app.main();
+    for (var i = 0; i < 40 && find.text('See a shop’s morning').evaluate().isEmpty; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    await t.tap(find.text('See a shop’s morning'));
+    for (var i = 0; i < 30; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    final seen = <int?>[];
+    for (var i = 0; i < 60; i++) {
+      FocusManager.instance.primaryFocus?.nextFocus(); // what Tab does
+      await t.pump(const Duration(milliseconds: 20));
+      int? view;
+      FocusManager.instance.primaryFocus?.context?.visitAncestorElements((e) {
+        if (e.widget.key case ValueKey(value: final int pane)) view = pane;
+        return view == null;
+      });
+      seen.add(view);
+    }
+    expect(seen, containsAll([0, 1, 2]), reason: '$seen');
+    expect(seen.skip(seen.indexOf(2)), containsAll([null, 0]), reason: 'round again: $seen');
+  }, skip: !kIsWeb);
 }

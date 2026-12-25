@@ -5,13 +5,15 @@ library;
 enum OrderState { shelf, loaded, delivered, cancelled }
 
 enum Reason {
-  nobody('Nobody home'),
-  refused('They didn’t want it'),
-  address('Couldn’t find the door'),
-  damaged('Something was damaged');
+  nobody('Nobody home', 'Nobody opened the door.'),
+  refused('They didn’t want it', 'It was not taken at the door.'),
+  address('Couldn’t find the door', 'The driver could not find your door.'),
+  damaged('Something was damaged', 'Something was damaged on the way.');
 
-  const Reason(this.words);
-  final String words;
+  const Reason(this.words, this.toCustomer);
+
+  /// For the shop and the driver, and for the customer it is about.
+  final String words, toCustomer;
 }
 
 typedef Json = Map<String, Object?>;
@@ -211,13 +213,17 @@ class Board {
 
 /// The driver's own van.
 class Load {
-  const Load({required this.me, required this.shop, this.round, this.orders = const []});
+  const Load({required this.me, required this.shop, this.round, this.orders = const [], this.owed = 0});
   factory Load.of(Json j) => Load(
     me: j['me']! as String,
     shop: Shop.of(j['shop']),
     round: j['round'] == null ? null : Round.of((j['round']! as Map).cast<String, Object?>()),
     orders: [for (final o in _list(j['orders'])) Order.of(o)],
+    owed: j['owed'] as int? ?? 0,
   );
+
+  /// Cash of the round before, in cents, while the new one has not left.
+  final int owed;
   final String me; // the driver, whatever phone they have
   final Shop shop;
   final Round? round;
@@ -226,6 +232,7 @@ class Load {
     'me': me,
     'shop': shop.toJson(),
     'round': round?.toJson(),
+    'owed': owed,
     'orders': [for (final o in orders) o.toJson()],
   };
 }
@@ -276,3 +283,8 @@ class Tracking {
 
 String euros(int cents) => '€${cents ~/ 100}.${(cents % 100).toString().padLeft(2, '0')}';
 String clock(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+
+/// A day as people say it: "Friday 25 December".
+String dayOf(DateTime t) =>
+    '${const ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][t.weekday - 1]} ${t.day} '
+    '${const ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][t.month - 1]}';

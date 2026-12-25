@@ -48,6 +48,14 @@ void main() {
     open.clear();
   });
 
+  /// Waits for it, however busy the computer is.
+  Future<void> until(bool Function() there) async {
+    for (var i = 0; i < 1500 && !there(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(there(), isTrue);
+  }
+
   Order seen(Van v, int i) => v.load!.orders.firstWhere((o) => o.id == orders[i]);
 
   test('a whole round without signal, through a closed app, arrives once and in order', () async {
@@ -207,6 +215,52 @@ void main() {
     expect([for (final o in v.load!.orders) o.id], orders);
     expect(seen(v, 0).returned, Reason.address);
     expect((await switchOn()).load!.orders, hasLength(3));
+  });
+
+  test('what waits goes out by itself once there is a signal, without a touch', () async {
+    final v = await switchOn();
+    line.cut = true;
+    await v.act(SetOff(v.load!.round!.id));
+    await v.send();
+    expect([v.waiting.length, line.heard.length], [1, 0]);
+    line.cut = false;
+    await until(() => v.waiting.isEmpty);
+    expect([v.waiting.length, line.heard.length, v.signal], [0, 1, true]);
+  });
+
+  test('without any news it still asks the shop now and then', () async {
+    final v = Van(line, await Keep.open(phone, 'van.db'), askEvery: const Duration(milliseconds: 40));
+    open.add(v);
+    await v.open();
+    final a = anOrder();
+    ledger
+      ..act(boss, a)
+      ..act(boss, HandOut(a.order, line.who));
+    await until(() => v.load!.orders.length == 4);
+  });
+
+  test('after a start without signal it asks whose phone this is before it sends', () async {
+    var v = await switchOn();
+    line.cut = true;
+    await v.act(SetOff(v.load!.round!.id));
+    v = await switchOn();
+    final sol = Driver(newId(), 'Sol');
+    ledger.addDriver(sol);
+    line
+      ..who = sol.id
+      ..cut = false;
+    await v.send();
+    expect(line.heard, isEmpty);
+    expect([v.waiting.length, v.othersWaiting], [0, 1]);
+  });
+
+  test('a no is still there after the app was closed', () async {
+    final v = await switchOn();
+    await v.act(SetOff(v.load!.round!.id));
+    await v.act(aDelivery(orders[0], cash: 999));
+    await v.send();
+    line.cut = true;
+    expect((await switchOn()).refused.single.refused, Refusal.wrongCash);
   });
 
   test('the shop hears where the van is only on a round, and not too often', () async {

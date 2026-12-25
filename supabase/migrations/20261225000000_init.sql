@@ -27,7 +27,8 @@ create table public.shops (
 
 create table public.people (
   id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references auth.users (id) on delete cascade,
+  -- Clearing out old sign-ins must not take a round or a proof with it. The driver gets a new phone then.
+  user_id uuid references auth.users (id) on delete set null,
   shop_id uuid not null references public.shops (id) on delete cascade,
   role public.person_role not null,
   name text not null check (char_length(btrim(name)) between 1 and 60),
@@ -36,6 +37,7 @@ create table public.people (
   left_at timestamptz
 );
 create unique index one_place_per_person on public.people (user_id) where left_at is null;
+create unique index one_driver_per_name on public.people (shop_id, lower(name)) where role = 'driver' and left_at is null;
 create index people_of_shop on public.people (shop_id);
 
 create table public.invites (
@@ -77,6 +79,7 @@ create table public.orders (
 );
 create index orders_of_shop on public.orders (shop_id, state);
 create index orders_lately on public.orders (shop_id, added_at);
+create index orders_long_done on public.orders (done_at);
 
 create table public.rounds (
   id uuid primary key default gen_random_uuid(),
@@ -116,6 +119,7 @@ create table public.proofs (
 -- Rule 1. No state of the code can get round a key.
 alter table public.orders add constraint delivered_needs_a_photo
   foreign key (proof_of) references public.proofs (order_id);
+create index orders_of_proof on public.orders (proof_of); -- or deleting a proof reads every order
 
 create table public.takings (
   order_id uuid primary key references public.orders (id) on delete cascade,
@@ -247,6 +251,18 @@ begin
   end if;
 end $$;
 
+-- Names, doors and photos are not kept for ever: 90 days after an order is done it
+-- is gone, whichever shop it was of. Run when any shop looks, at most once an hour each.
+create function private.forget_old() returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.orders o where o.id in (
+    select x.id from public.orders x where x.done_at < now() - interval '90 days'
+    order by x.done_at limit 500 for update skip locked);
+  delete from public.rounds r where r.finished_at < now() - interval '90 days'
+    and not exists (select 1 from public.stops s where s.round_id = r.id);
+end $$;
+
 -- ------------------------------------------------------------------- opening
 
 -- The phone that asks is the shop's first one. Its code is the shop's first
@@ -263,6 +279,8 @@ begin
     return '{"no":"bad_input"}';
   end if;
   if me.id is not null then
+    perform 1 from public.shops s where s.id = me.shop_id for no key update;
+    me := private.me(); -- another phone may have put this one out while it waited
     update public.shops s set first_code = private.hash(code), name = private.clean(shop_name), lat = at_lat, lng = at_lng
       where s.id = me.shop_id and me.first and not s.code_kept;
     if not found then return '{"no":"already_in"}'; end if;
@@ -277,17 +295,25 @@ exception when unique_violation then
   return '{"no":"already_in"}';
 end $$;
 
--- The first code again, as a new one, or [kept]: it is on paper, and is not shown any more.
-create function public.first_code(kept boolean) returns jsonb
+-- The first code again, as a new one. Or, with [paper], what the owner has written
+-- down: if that is the right one, it is not shown any more.
+create function public.first_code(paper text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare me public.people := private.me(); code text := private.new_code(20);
 begin
-  update public.shops s set
-    first_code = case when kept then s.first_code else private.hash(code) end,
-    code_kept = coalesce(kept, false)
-    where s.id = me.shop_id and me.first and not s.code_kept;
-  if not found then return '{"no":"not_allowed"}'; end if;
-  return jsonb_build_object('ok', true, 'code', case when not kept then code end);
+  perform 1 from public.shops s where s.id = me.shop_id for no key update;
+  me := private.me(); -- another phone may have put this one out while it waited
+  if not exists (select 1 from public.shops s where s.id = me.shop_id and me.first
+      and (not s.code_kept or s.first_code = private.hash(paper))) then
+    return '{"no":"not_allowed"}';
+  end if;
+  if paper is null then
+    update public.shops s set first_code = private.hash(code) where s.id = me.shop_id;
+    return jsonb_build_object('ok', true, 'code', code);
+  end if;
+  update public.shops s set code_kept = true where s.id = me.shop_id and s.first_code = private.hash(paper);
+  if not found then return '{"no":"bad_code"}'; end if;
+  return '{"ok":true}';
 end $$;
 
 -- With [driver], the code gives a driver who is already here a new phone: their
@@ -312,7 +338,7 @@ begin
   end if;
   -- A second code for the same person takes the place of the first.
   delete from public.invites i where i.shop_id = me.shop_id and (i.expires_at < now()
-    or (i.used_at is null and i.name = called and i.person_id is not distinct from driver));
+    or (i.used_at is null and lower(i.name) = lower(called) and i.person_id is not distinct from driver));
   if (select count(*) from public.invites where shop_id = me.shop_id and used_at is null) >= 20 then
     return '{"no":"too_many"}';
   end if;
@@ -442,6 +468,15 @@ begin
   return null;
 end $$;
 
+-- A time by the phone's clock. The phone says what its clock showed when it sent the
+-- act, so a clock that is wrong is put right. Two minutes are the slowness of a signal.
+create function private.phone_time(b jsonb, what text) returns timestamptz
+language sql stable set search_path = '' as $$
+  select (b ->> what)::timestamptz + case
+    when abs(extract(epoch from now() - (b ->> 'sent')::timestamptz)) > 120 then now() - (b ->> 'sent')::timestamptz
+    else interval '0' end
+$$;
+
 -- The order of the shop, locked. Every act takes the order first and the round second.
 create function private.lock_order(me public.people, b jsonb) returns public.orders
 language sql security definer set search_path = '' as $$
@@ -529,14 +564,16 @@ end $$;
 
 create function private.set_off(me public.people, b jsonb) returns text
 language plpgsql security definer set search_path = '' as $$
-declare r public.rounds;
+declare r public.rounds; at timestamptz := private.phone_time(b, 'at');
 begin
   if me.role <> 'driver' then return 'not_allowed'; end if;
   select * into r from public.rounds x
     where x.id = (b ->> 'round')::uuid and x.driver_id = me.id and x.finished_at is null for update;
   if r.id is null then return 'not_found'; end if;
   if r.set_off_at is not null then return 'already_done'; end if;
-  update public.rounds set set_off_at = now() where id = r.id;
+  -- The van may have left long before the phone found a signal. A phone's clock can
+  -- be wrong, so: after the round was opened and before now.
+  update public.rounds set set_off_at = greatest(r.opened_at, least(coalesce(at, now()), now())) where id = r.id;
   perform private.nudge_round(r.id);
   return null;
 end $$;
@@ -573,7 +610,7 @@ begin
     return 'no_proof';
   end if;
   if (b ->> 'cash')::integer is distinct from o.cash_cents then return 'wrong_cash'; end if;
-  lat := (b ->> 'lat')::float8; lng := (b ->> 'lng')::float8; taken := (b ->> 'taken')::timestamptz;
+  lat := (b ->> 'lat')::float8; lng := (b ->> 'lng')::float8; taken := private.phone_time(b, 'taken');
   if taken is null then return 'bad_input'; end if;
   -- A phone's clock can be wrong. The photo was taken after the van left and before now.
   insert into public.proofs (order_id, driver_id, photo, taken_at, lat, lng, away_m)
@@ -618,6 +655,7 @@ begin
   if d.id is null then return 'not_found'; end if;
   if exists (select 1 from public.rounds r where r.driver_id = d.id and r.finished_at is null) then return 'still_out'; end if;
   update public.people set left_at = now() where id = d.id;
+  delete from public.invites i where i.person_id = d.id; -- a code for somebody who is gone would only do harm
   perform private.new_feed(me.shop_id);
   return null;
 end $$;
@@ -723,6 +761,7 @@ declare me public.people := private.me();
 begin
   if me.id is null or me.role <> 'owner' then return '{"no":"not_allowed"}'; end if;
   update public.people set seen_at = now() where id = me.id and seen_at < now() - interval '1 hour';
+  if found then perform private.forget_old(); end if;
   return jsonb_build_object(
     'shop', private.shop_json(me.shop_id),
     'code_kept', not me.first or (select s.code_kept from public.shops s where s.id = me.shop_id),
@@ -734,7 +773,28 @@ begin
       from public.orders o where o.shop_id = me.shop_id and (o.done_at is null or o.done_at > now() - interval '18 hours')), '[]'));
 end $$;
 
--- The driver's own van, or the round they finished last today.
+-- The rounds before those of the board, newest first, twenty at a time: for the
+-- customer who asks about last week. [before] is the end of the last one seen.
+create function public.earlier(before timestamptz default null) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare me public.people := private.me(); ids uuid[];
+begin
+  if me.id is null or me.role <> 'owner' then return '{"no":"not_allowed"}'; end if;
+  select array_agg(x.id) into ids from (
+    select r.id from public.rounds r where r.shop_id = me.shop_id
+      and r.finished_at < least(coalesce(before, now()), now() - interval '18 hours')
+    order by r.finished_at desc limit 20) x;
+  return jsonb_build_object(
+    'shop', private.shop_json(me.shop_id),
+    'drivers', '[]'::jsonb,
+    'rounds', coalesce((select jsonb_agg(private.round_json(r) order by r.finished_at desc)
+      from public.rounds r where r.id = any (ids)), '[]'),
+    'orders', coalesce((select jsonb_agg(private.order_json(o, true) order by o.number)
+      from public.orders o join public.stops s on s.order_id = o.id where s.round_id = any (ids)), '[]'));
+end $$;
+
+-- The driver's own van, or the round they finished last today. With a new round in the
+-- van, [owed] is the cash of the last one: it is still in the driver's pocket.
 create function public.my_round() returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare me public.people := private.me(); r public.rounds;
@@ -747,6 +807,9 @@ begin
     'me', me.id,
     'shop', private.shop_json(me.shop_id),
     'round', case when r.id is not null then private.round_json(r) end,
+    'owed', case when r.set_off_at is null then coalesce((select sum(t.cents) from public.takings t
+      where t.round_id = (select x.id from public.rounds x where x.driver_id = me.id
+        and x.finished_at > now() - interval '18 hours' order by x.finished_at desc limit 1)), 0) else 0 end,
     'orders', coalesce((select jsonb_agg(private.order_json(o, false) order by s.position)
       from public.stops s join public.orders o on o.id = s.order_id where s.round_id = r.id), '[]'));
 end $$;
@@ -809,8 +872,8 @@ revoke all on all functions in schema public, private from public, anon, authent
 grant execute on function public.track(text), public.track_photo(text) to anon, authenticated;
 grant execute on function
   public.open_shop(text, text, float8, float8), public.invite_driver(text, uuid), public.use_code(text),
-  public.new_owner_code(), public.first_code(boolean), public.act(uuid, text, jsonb), public.report_place(float8, float8),
-  public.whoami(), public.board(), public.my_round(), public.photo(uuid)
+  public.new_owner_code(), public.first_code(text), public.act(uuid, text, jsonb), public.report_place(float8, float8),
+  public.whoami(), public.board(), public.earlier(timestamptz), public.my_round(), public.photo(uuid)
   to authenticated;
 alter default privileges in schema public revoke all on tables from anon, authenticated;
 alter default privileges in schema public revoke all on functions from public, anon, authenticated;

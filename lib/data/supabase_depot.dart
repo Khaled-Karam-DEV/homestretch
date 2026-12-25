@@ -50,8 +50,8 @@ class Wire {
   }
 
   /// The same, where the only no is "this is not for you".
-  Future<Json> read(String name) async {
-    final j = await map(name);
+  Future<Json> read(String name, [Map<String, Object?>? params]) async {
+    final j = await map(name, params);
     if (j['no'] != null) throw const ShutOut();
     return j;
   }
@@ -68,7 +68,8 @@ class Wire {
     await map('act', {
       'act_id': a.id,
       'kind': a.kind,
-      'body': a.body,
+      // What this phone's clock shows, so that the server can put a wrong one right.
+      'body': {...a.body, 'sent': DateTime.now().toUtc().toIso8601String()},
     }, a is Deliver ? const Duration(seconds: 75) : const Duration(seconds: 15)),
   );
 
@@ -139,6 +140,9 @@ class SupabaseShop implements ShopDepot {
   Future<Refusal?> act(Act a) => _wire.act(a);
   @override
   Future<Uint8List?> photo(String order) => _wire.photo('photo', {'order_id': order});
+  @override
+  Future<Board> earlier([DateTime? before]) async =>
+      Board.of(await _wire.read('earlier', {'before': before?.toUtc().toIso8601String()}));
   Future<(String?, Refusal?)> _code(String name, [Map<String, Object?>? params]) async {
     final j = await _wire.map(name, params);
     return (j['code'] as String?, Wire.answer(j));
@@ -150,7 +154,7 @@ class SupabaseShop implements ShopDepot {
   @override
   Future<(String?, Refusal?)> newCode() => _code('new_owner_code');
   @override
-  Future<(String?, Refusal?)> firstCode({bool kept = false}) => _code('first_code', {'kept': kept});
+  Future<(String?, Refusal?)> firstCode({String? paper}) => _code('first_code', {'paper': paper});
   @override
   String? link(Order o) => _page.isEmpty ? null : '$_page#/t/${o.token}';
 }

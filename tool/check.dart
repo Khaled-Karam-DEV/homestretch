@@ -7,7 +7,18 @@ import 'dart:convert';
 import 'dart:io';
 
 const parts = {
-  'format': ['dart', 'format', '--output=none', '--set-exit-if-changed', 'lib', 'test', 'tool', 'integration_test'],
+  'format': [
+    'dart',
+    'format',
+    '--output=none',
+    '--set-exit-if-changed',
+    'lib',
+    'test',
+    'tool',
+    'integration_test',
+    'test_driver',
+    'film',
+  ],
   'analyze': ['flutter', 'analyze', '--fatal-infos'],
   'test': ['flutter', 'test', '--exclude-tags=database'],
   'web': ['flutter', 'build', 'web', '--release', '--no-web-resources-cdn'],
@@ -37,6 +48,9 @@ Future<void> main(List<String> args) async {
       code = await run(command);
     }
     if (code != 0) failed.add(part);
+    if (part == 'test' && (Platform.environment['SUPABASE_URL'] ?? '').isEmpty) {
+      stdout.writeln('Skipped: test/server. It needs a Supabase of your own, see the README.');
+    }
   }
   if (failed.isNotEmpty) {
     stderr.writeln('\nFailed: ${failed.join(', ')}');
@@ -96,7 +110,7 @@ Future<int> database() async {
       'POSTGRES_PASSWORD=test',
       '-p',
       '127.0.0.1:$port:5432',
-      'postgres:17-alpine',
+      'postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325',
     ], //
   );
   if (up.exitCode != 0) {

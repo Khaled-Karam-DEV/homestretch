@@ -304,11 +304,13 @@ class _DemoShop implements ShopDepot {
   @override
   Future<Uint8List?> photo(String order) async => _day.ledger.photo(order);
   @override
+  Future<Board> earlier([DateTime? before]) async => throw const Unreachable('the demo has one morning');
+  @override
   Future<(String?, Refusal?)> invite(String name, {String? driver}) async => (null, Refusal.notAllowed);
   @override
   Future<(String?, Refusal?)> newCode() async => (null, Refusal.notAllowed);
   @override
-  Future<(String?, Refusal?)> firstCode({bool kept = false}) async => (null, Refusal.notAllowed);
+  Future<(String?, Refusal?)> firstCode({String? paper}) async => (null, Refusal.notAllowed);
   @override
   String? link(Order o) => '#/t/${o.token}';
 }

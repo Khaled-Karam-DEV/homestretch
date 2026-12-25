@@ -85,6 +85,7 @@ class PhonePlace {
         return _wait('This app may not see where you are. You can allow it in the phone’s settings.');
       }
       if (!_wanted) return;
+      unawaited(_on?.cancel());
       _on = Geolocator.getPositionStream(
         locationSettings: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
             ? AndroidSettings(
@@ -106,11 +107,27 @@ class PhonePlace {
     if (_wanted) _again = Timer(const Duration(seconds: 12), _try);
   }
 
-  void dispose() {
+  /// Asked for only while there is a round to follow.
+  void follow(Round? r) {
+    if (r != null && r.left && !r.over) {
+      unawaited(start());
+    } else {
+      stop();
+    }
+  }
+
+  /// The round is over: nobody needs to know where the phone is.
+  void stop() {
     _wanted = false;
     _again?.cancel();
     _still?.cancel();
     unawaited(_on?.cancel());
+    _on = null;
+    trouble.value = null;
+  }
+
+  void dispose() {
+    stop();
     fix.dispose();
     trouble.dispose();
   }
