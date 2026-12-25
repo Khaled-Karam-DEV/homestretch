@@ -20,6 +20,7 @@ create table public.shops (
   feed uuid not null default gen_random_uuid(),
   next_number integer not null default 1,
   first_code bytea not null unique, -- only its SHA-256 is kept, like every code
+  code_kept boolean not null default false, -- the owner says the first code is on paper
   owner_code bytea unique, -- for the shop's other phones, once somebody asked for it
   opened_at timestamptz not null default now()
 );
@@ -249,8 +250,8 @@ end $$;
 -- ------------------------------------------------------------------- opening
 
 -- The phone that asks is the shop's first one. Its code is the shop's first
--- code: shown once, never again, and stronger than every later one. Asked again
--- by the same phone before the first order, it is the answer that got lost.
+-- code: shown until the owner has written it down, never again, and stronger than
+-- every later one. Asked again before that, it is the answer that got lost.
 create function public.open_shop(shop_name text, owner_name text, at_lat float8, at_lng float8) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare who uuid := (select auth.uid()); me public.people := private.me(); code text := private.new_code(20); shop uuid;
@@ -263,7 +264,7 @@ begin
   end if;
   if me.id is not null then
     update public.shops s set first_code = private.hash(code), name = private.clean(shop_name), lat = at_lat, lng = at_lng
-      where s.id = me.shop_id and me.first and s.opened_at > now() - interval '1 hour' and s.next_number = 1;
+      where s.id = me.shop_id and me.first and not s.code_kept;
     if not found then return '{"no":"already_in"}'; end if;
     return jsonb_build_object('ok', true, 'code', code);
   end if;
@@ -274,6 +275,19 @@ begin
   return jsonb_build_object('ok', true, 'code', code);
 exception when unique_violation then
   return '{"no":"already_in"}';
+end $$;
+
+-- The first code again, as a new one, or [kept]: it is on paper, and is not shown any more.
+create function public.first_code(kept boolean) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare me public.people := private.me(); code text := private.new_code(20);
+begin
+  update public.shops s set
+    first_code = case when kept then s.first_code else private.hash(code) end,
+    code_kept = coalesce(kept, false)
+    where s.id = me.shop_id and me.first and not s.code_kept;
+  if not found then return '{"no":"not_allowed"}'; end if;
+  return jsonb_build_object('ok', true, 'code', case when not kept then code end);
 end $$;
 
 -- With [driver], the code gives a driver who is already here a new phone: their
@@ -341,7 +355,7 @@ begin
     return '{"no":"wait"}';
   end if;
   if me.id is not null then
-    perform 1 from public.people p where p.id = me.id for update;
+    perform 1 from public.people p where p.id = me.id for no key update; -- its own acts may be on their way
     busy := exists (select 1 from public.rounds r where r.driver_id = me.id and r.finished_at is null);
   end if;
 
@@ -352,7 +366,7 @@ begin
       insert into public.people (user_id, shop_id, role, name) values (who, shop, 'owner', 'Shop') returning * into me;
     end if;
     perform private.only_owner(me.id, shop, null);
-    return '{"ok":true,"role":"owner"}';
+    return '{"ok":true,"role":"owner","alone":true}';
   end if;
 
   select * into invite from public.invites i where i.code = h and i.used_at is null and i.expires_at > now();
@@ -361,6 +375,8 @@ begin
   if me.id is not null and (me.role = 'owner' or busy or invite.person_id is null
       or invite.person_id = me.id or invite.shop_id <> me.shop_id) then
     insert into public.wrong_codes (user_id) values (who);
+    -- An owner who mistypes the first code must not think that it worked.
+    if me.role = 'owner' and (is_first is null or me.shop_id <> shop) then return '{"no":"bad_code"}'; end if;
     return '{"no":"already_in"}';
   end if;
   if invite.code is not null then
@@ -709,6 +725,7 @@ begin
   update public.people set seen_at = now() where id = me.id and seen_at < now() - interval '1 hour';
   return jsonb_build_object(
     'shop', private.shop_json(me.shop_id),
+    'code_kept', not me.first or (select s.code_kept from public.shops s where s.id = me.shop_id),
     'drivers', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.name, p.id)
       from public.people p where p.shop_id = me.shop_id and p.role = 'driver' and p.left_at is null), '[]'),
     'rounds', coalesce((select jsonb_agg(private.round_json(r) order by r.opened_at, r.id)
@@ -792,7 +809,7 @@ revoke all on all functions in schema public, private from public, anon, authent
 grant execute on function public.track(text), public.track_photo(text) to anon, authenticated;
 grant execute on function
   public.open_shop(text, text, float8, float8), public.invite_driver(text, uuid), public.use_code(text),
-  public.new_owner_code(), public.act(uuid, text, jsonb), public.report_place(float8, float8),
+  public.new_owner_code(), public.first_code(boolean), public.act(uuid, text, jsonb), public.report_place(float8, float8),
   public.whoami(), public.board(), public.my_round(), public.photo(uuid)
   to authenticated;
 alter default privileges in schema public revoke all on tables from anon, authenticated;

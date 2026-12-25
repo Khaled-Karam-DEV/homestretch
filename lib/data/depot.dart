@@ -40,6 +40,9 @@ abstract interface class ShopDepot {
   /// the other phones that opened the shop are out.
   Future<(String?, Refusal?)> newCode();
 
+  /// The shop's first code, as a new one. With [kept], it is on paper and is not shown again.
+  Future<(String?, Refusal?)> firstCode({bool kept = false});
+
   /// What the customer opens. Null when this copy does not know its address on the web.
   String? link(Order o);
 }

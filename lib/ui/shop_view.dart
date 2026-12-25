@@ -223,6 +223,38 @@ class _ShopViewState extends State<ShopView> {
     );
   }
 
+  Future<void> _firstCode() async {
+    try {
+      final (code, _) = await widget.depot.firstCode();
+      if (code == null || !mounted) return _live.ask();
+      await showSlab<void>(
+        context,
+        (context) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Write this code on paper and keep it like a key. If this phone is lost or stolen, it opens your shop on another one and puts every other phone out.',
+            ),
+            const SizedBox(height: Gap.m),
+            CodeWords(code),
+            const SizedBox(height: Gap.m),
+            WorkButton('I wrote it down', () async {
+              try {
+                await widget.depot.firstCode(kept: true);
+              } on Unreachable {
+                // It is asked for again.
+              }
+              if (context.mounted) Navigator.pop(context);
+            }),
+          ],
+        ),
+      );
+      await _live.ask();
+    } on Unreachable {
+      if (mounted) say(context, 'No answer. Check your signal, then try again.');
+    }
+  }
+
   List<Widget> _list(Board b) {
     final text = Theme.of(context).textTheme;
     final shelf = [
@@ -245,6 +277,15 @@ class _ShopViewState extends State<ShopView> {
         ],
       ),
       const SizedBox(height: Gap.s),
+      if (!b.codeKept) ...[
+        Notice(
+          'Your shop’s first code is not on paper yet. Without it a stolen phone keeps the shop.',
+          bad: true,
+          icon: Icons.key,
+          action: TextButton(style: onDark, onPressed: _firstCode, child: const Text('Show it')),
+        ),
+        const SizedBox(height: Gap.s),
+      ],
       WorkButton('Add an order', () => _add(b), icon: Icons.add),
       const SizedBox(height: Gap.l),
       Text('On the shelf', style: text.titleMedium),

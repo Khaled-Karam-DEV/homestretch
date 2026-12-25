@@ -308,6 +308,8 @@ class _DemoShop implements ShopDepot {
   @override
   Future<(String?, Refusal?)> newCode() async => (null, Refusal.notAllowed);
   @override
+  Future<(String?, Refusal?)> firstCode({bool kept = false}) async => (null, Refusal.notAllowed);
+  @override
   String? link(Order o) => '#/t/${o.token}';
 }
 

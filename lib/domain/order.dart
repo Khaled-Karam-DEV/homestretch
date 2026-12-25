@@ -180,13 +180,23 @@ class Driver {
 
 /// The shop's day.
 class Board {
-  const Board({required this.shop, required this.drivers, required this.rounds, required this.orders});
+  const Board({
+    required this.shop,
+    required this.drivers,
+    required this.rounds,
+    required this.orders,
+    this.codeKept = true,
+  });
   factory Board.of(Json j) => Board(
     shop: Shop.of(j['shop']),
     drivers: [for (final d in _list(j['drivers'])) Driver(d['id']! as String, d['name']! as String)],
     rounds: [for (final r in _list(j['rounds'])) Round.of(r)],
     orders: [for (final o in _list(j['orders'])) Order.of(o)],
+    codeKept: j['code_kept'] != false,
   );
+
+  /// False until the owner says that the shop's first code is on paper.
+  final bool codeKept;
   final Shop shop;
   final List<Driver> drivers;
   final List<Round> rounds;

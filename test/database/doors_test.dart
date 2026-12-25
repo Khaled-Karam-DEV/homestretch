@@ -176,7 +176,15 @@ void main() {
       ];
       expect(await open('anon'), ['track', 'track_photo']);
       expect(await open('authenticated'), [
-        'act', 'board', 'invite_driver', 'my_round', 'new_owner_code', 'open_shop', 'photo', 'report_place', //
+        'act',
+        'board',
+        'first_code',
+        'invite_driver',
+        'my_round',
+        'new_owner_code',
+        'open_shop',
+        'photo',
+        'report_place', //
         'track', 'track_photo', 'use_code', 'whoami',
       ]);
     });
@@ -330,17 +338,25 @@ void main() {
       expect((await w.of(ife).ask('public.my_round()'))['no'], isNull, reason: 'the drivers carry on');
       expect((await second.act(TakeBack(a)))['no'], 'driver_left', reason: 'the shop is whole');
       // On a new phone too, and as often as it is needed.
+      expect((await use(second, '${w.firstCode.substring(1)}A'))['no'], 'bad_code', reason: 'a slip of the pen');
       final third = await stranger();
       expect((await use(third, w.firstCode))['role'], 'owner');
       expect((await second.ask('public.board()'))['no'], 'not_allowed');
     });
-    test('a shop whose first answer got lost is opened again, but only while it is new and empty', () async {
+    test('the first code is given again until it is on paper, and only to the first phone', () async {
       final p = await stranger();
       final lost = await p.openShop(), code = await p.openShop();
       expect((await use(await stranger(), lost))['no'], 'bad_code');
-      expect((await p.act(anOrder()))['ok'], true);
+      expect((await p.ask('public.board()'))['code_kept'], isFalse);
+      final shown = (await p.ask('public.first_code(false)'))['code']! as String;
+      expect((await use(await stranger(), code))['no'], 'bad_code');
+      expect((await p.ask('public.first_code(true)'))['ok'], true);
+      expect((await p.ask('public.board()'))['code_kept'], isTrue);
+      expect((await p.ask('public.first_code(false)'))['no'], 'not_allowed');
       expect((await p.ask("public.open_shop('A', 'B', 1, 1)"))['no'], 'already_in');
-      expect((await use(await stranger(), code))['role'], 'owner');
+      final next = await stranger();
+      expect((await use(next, shown))['alone'], isTrue);
+      expect((await next.ask('public.first_code(false)'))['no'], 'not_allowed');
     });
     test('codes made or used at the same moment as a new shop code: no way in, no deadlock', () async {
       for (var i = 0; i < 12; i++) {
@@ -359,6 +375,17 @@ void main() {
           parameters: {'u': w.of(ife).user, 'd': ife},
         );
         await db.close();
+      }
+    });
+    test('an owner’s own acts on their way while the first code is used: no deadlock', () async {
+      for (var i = 0; i < 25; i++) {
+        final again = [await connect(), await connect()];
+        final phones = [w.owner, for (final db in again) Phone(db, w.owner.user)];
+        final said = await Future.wait([use(phones[0], w.firstCode), for (final p in phones.skip(1)) p.act(anOrder())]);
+        expect([for (final s in said) s['ok']], everyElement(isTrue));
+        for (final db in again) {
+          await db.close();
+        }
       }
     });
     test('two owner phones that ask at the same moment never both end up outside', () async {

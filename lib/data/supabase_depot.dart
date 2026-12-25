@@ -150,6 +150,8 @@ class SupabaseShop implements ShopDepot {
   @override
   Future<(String?, Refusal?)> newCode() => _code('new_owner_code');
   @override
+  Future<(String?, Refusal?)> firstCode({bool kept = false}) => _code('first_code', {'kept': kept});
+  @override
   String? link(Order o) => _page.isEmpty ? null : '$_page#/t/${o.token}';
 }
 

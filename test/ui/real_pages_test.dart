@@ -73,6 +73,21 @@ void main() {
     expect(went, 'driver');
   });
 
+  testWidgets('the first code says that everyone else is out', (t) async {
+    await show(
+      t,
+      code([
+        ('use_code', {'ok': true, 'role': 'owner', 'alone': true}),
+      ]),
+    );
+    await t.enterText(find.byType(TextField), 'abc');
+    await press(t, 'Go in');
+    expect(find.textContaining('Every other phone that had the shop open is out'), findsOneWidget);
+    expect(went, isNull);
+    await press(t, 'Go to the shop');
+    expect(went, 'owner');
+  });
+
   testWidgets('a code whose yes got lost lets the phone in the second time', (t) async {
     await show(
       t,
@@ -102,6 +117,7 @@ void main() {
       t,
       shop([
         ('open_shop', {'ok': true, 'code': 'ABCDEFGHJKMNPQRSTUVW'}),
+        ('first_code', {'ok': true}),
       ]),
     );
     await press(t, 'Open the shop');

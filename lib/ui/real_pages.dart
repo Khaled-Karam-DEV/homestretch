@@ -121,6 +121,7 @@ class CodePage extends StatefulWidget {
 class _CodePageState extends State<CodePage> {
   final _code = TextEditingController();
   String? _wrong;
+  bool _alone = false;
 
   @override
   void dispose() {
@@ -138,6 +139,7 @@ class _CodePageState extends State<CodePage> {
       final role = no == Refusal.alreadyIn ? await widget.wire.role() : j['role'] as String?;
       if (!mounted) return;
       if (role == null) return setState(() => _wrong = no?.words ?? Refusal.badCode.words);
+      if (j['alone'] == true) return setState(() => _alone = true);
       widget.onIn(role);
     } on Unreachable {
       if (mounted) setState(() => _wrong = 'No answer. Check your signal, then try again.');
@@ -146,24 +148,33 @@ class _CodePageState extends State<CodePage> {
 
   @override
   Widget build(BuildContext context) => _FormPage(
-    title: 'I have a code',
-    children: [
-      const Text('The shop makes it for you under “Drivers and codes”.'),
-      const SizedBox(height: Gap.m),
-      TextField(
-        controller: _code,
-        autofocus: true,
-        autocorrect: false,
-        enableSuggestions: false,
-        maxLength: 30,
-        textCapitalization: TextCapitalization.characters,
-        style: face(24, 800),
-        decoration: InputDecoration(labelText: 'Code', counterText: '', errorText: _wrong, errorMaxLines: 3),
-        onSubmitted: (_) => _use(),
-      ),
-      const SizedBox(height: Gap.m),
-      WorkButton('Go in', _use),
-    ],
+    title: _alone ? 'The shop is yours' : 'I have a code',
+    back: !_alone,
+    children: _alone
+        ? [
+            const Text(
+              'Every other phone that had the shop open is out now. Look through your drivers, and remove any you do not know.',
+            ),
+            const SizedBox(height: Gap.l),
+            WorkButton('Go to the shop', () async => widget.onIn('owner')),
+          ]
+        : [
+            const Text('The shop makes it for you under “Drivers and codes”.'),
+            const SizedBox(height: Gap.m),
+            TextField(
+              controller: _code,
+              autofocus: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              maxLength: 30,
+              textCapitalization: TextCapitalization.characters,
+              style: face(24, 800),
+              decoration: InputDecoration(labelText: 'Code', counterText: '', errorText: _wrong, errorMaxLines: 3),
+              onSubmitted: (_) => _use(),
+            ),
+            const SizedBox(height: Gap.m),
+            WorkButton('Go in', _use),
+          ],
   );
 }
 
@@ -226,12 +237,19 @@ class _OpenShopPageState extends State<OpenShopPage> {
         back: false,
         children: [
           const Text(
-            'Write this code on paper and keep it like a key. It is shown once. If this phone is lost or stolen, it opens your shop on another one and puts every other phone out.',
+            'Write this code on paper and keep it like a key. It is not shown again. If this phone is lost or stolen, it opens your shop on another one and puts every other phone out.',
           ),
           const SizedBox(height: Gap.l),
           CodeWords(k),
           const SizedBox(height: Gap.l),
-          WorkButton('I wrote it down', () async => widget.onIn('owner')),
+          WorkButton('I wrote it down', () async {
+            try {
+              await widget.wire.map('first_code', {'kept': true});
+            } on Unreachable {
+              // The shop's page asks again.
+            }
+            if (mounted) widget.onIn('owner');
+          }),
         ],
       );
     }
