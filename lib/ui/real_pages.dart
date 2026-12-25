@@ -1,0 +1,317 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../data/depot.dart';
+import '../data/keep.dart';
+import '../data/phone.dart';
+import '../data/supabase_depot.dart';
+import '../data/van.dart';
+import '../map/town.dart';
+import 'driver_view.dart';
+import 'look.dart';
+import 'parts.dart';
+import 'street_painter.dart';
+import 'town_map.dart';
+
+/// The driver's phone: the real van, with GPS and the camera.
+class DriverPage extends StatefulWidget {
+  const DriverPage({required this.town, required this.paths, required this.wire, super.key});
+  final Town town;
+  final TownPaths paths;
+  final Wire wire;
+  @override
+  State<DriverPage> createState() => _DriverPageState();
+}
+
+class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
+  final _place = PhonePlace();
+  Van? _van;
+  String? _trouble;
+  Timer? _still;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_open());
+  }
+
+  Future<void> _open() async {
+    final Keep keep;
+    try {
+      keep = await openKeep(widget.wire.client.auth.currentUser!.id);
+    } on Object {
+      // Without its memory the app could lose a delivery, so it does not start.
+      return setState(
+        () => _trouble = 'This phone does not let the app save anything. Without that a delivery could be lost.',
+      );
+    }
+    final van = Van(SupabaseDriver(widget.wire), keep);
+    if (!mounted) return van.dispose();
+    van.addListener(() {
+      // Asked for only once there is a round to follow.
+      if (van.load?.round case final r? when r.left && !r.over) unawaited(_place.start());
+    });
+    _place.fix.addListener(() {
+      if (_place.fix.value case final f?) unawaited(van.seen(f));
+    });
+    // A parked van gets no new place from GPS. The shop should not take that for silence.
+    _still = Timer.periodic(const Duration(seconds: 15), (_) {
+      final f = _place.fix.value;
+      if (f != null && _place.trouble.value == null) unawaited(van.seen(Fix(f.place, DateTime.now())));
+    });
+    setState(() => _van = van);
+    await van.open();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_van?.send().then((_) => _van?.refresh()));
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _still?.cancel();
+    _place.dispose();
+    _van?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      bottom: false,
+      child: _van == null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(Gap.l),
+                child: Text(_trouble ?? 'Looking for your round', textAlign: TextAlign.center),
+              ),
+            )
+          : DriverView(
+              town: widget.town,
+              paths: widget.paths,
+              van: _van!,
+              fix: _place.fix,
+              noPlace: _place.trouble,
+              takePhoto: takePhoto,
+            ),
+    ),
+  );
+}
+
+/// A code from the shop: makes this the phone of a driver, or of the shop.
+class CodePage extends StatefulWidget {
+  const CodePage({required this.wire, required this.onIn, super.key});
+  final Wire wire;
+  final ValueChanged<String> onIn;
+  @override
+  State<CodePage> createState() => _CodePageState();
+}
+
+class _CodePageState extends State<CodePage> {
+  final _code = TextEditingController();
+  String? _wrong;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _use() async {
+    if (_code.text.trim().isEmpty) return setState(() => _wrong = 'Write the code the shop gave you.');
+    try {
+      await widget.wire.signIn();
+      final j = await widget.wire.map('use_code', {'code': _code.text});
+      final no = Wire.answer(j);
+      if (!mounted) return;
+      if (no != null) return setState(() => _wrong = no.words);
+      widget.onIn(j['role']! as String);
+    } on Unreachable {
+      if (mounted) setState(() => _wrong = 'No answer. Check your signal, then try again.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _FormPage(
+    title: 'I have a code',
+    children: [
+      const Text('The shop makes it for you under “Drivers and codes”.'),
+      const SizedBox(height: Gap.m),
+      TextField(
+        controller: _code,
+        autofocus: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        maxLength: 30,
+        textCapitalization: TextCapitalization.characters,
+        style: face(24, 800),
+        decoration: InputDecoration(labelText: 'Code', counterText: '', errorText: _wrong, errorMaxLines: 3),
+        onSubmitted: (_) => _use(),
+      ),
+      const SizedBox(height: Gap.m),
+      WorkButton('Go in', _use),
+    ],
+  );
+}
+
+class OpenShopPage extends StatefulWidget {
+  const OpenShopPage({required this.town, required this.paths, required this.wire, required this.onIn, super.key});
+  final Town town;
+  final TownPaths paths;
+  final Wire wire;
+  final ValueChanged<String> onIn;
+  @override
+  State<OpenShopPage> createState() => _OpenShopPageState();
+}
+
+class _OpenShopPageState extends State<OpenShopPage> {
+  final _shop = TextEditingController(), _you = TextEditingController(), _street = TextEditingController();
+  Offset? _place;
+  String? _wrong, _key;
+
+  @override
+  void dispose() {
+    _shop.dispose();
+    _you.dispose();
+    _street.dispose();
+    super.dispose();
+  }
+
+  Future<void> _open() async {
+    if (_shop.text.trim().isEmpty || _you.text.trim().isEmpty || _place == null) {
+      return setState(() => _wrong = 'A shop needs its name, yours, and its place on the map.');
+    }
+    final (lat, lng) = widget.town.degrees(_place!);
+    try {
+      await widget.wire.signIn();
+      final j = await widget.wire.map('open_shop', {
+        'shop_name': _shop.text,
+        'owner_name': _you.text,
+        'at_lat': lat,
+        'at_lng': lng,
+      });
+      final no = Wire.answer(j);
+      if (!mounted) return;
+      setState(() {
+        _wrong = no?.words;
+        _key = j['code'] as String?;
+      });
+    } on Unreachable {
+      if (mounted) setState(() => _wrong = 'No answer. Check your signal, then try again.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_key case final k?) {
+      return _FormPage(
+        title: 'Your shop is open',
+        back: false,
+        children: [
+          const Text(
+            'This code opens your shop on another phone. Write it down: it is shown once, and it is the only way back in if this phone is lost.',
+          ),
+          const SizedBox(height: Gap.l),
+          CodeWords(k),
+          const SizedBox(height: Gap.l),
+          WorkButton('I wrote it down', () async => widget.onIn('owner')),
+        ],
+      );
+    }
+    return _FormPage(
+      title: 'Open your shop',
+      children: [
+        TextField(
+          controller: _shop,
+          maxLength: 60,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Name of the shop', counterText: ''),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _you,
+          maxLength: 60,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Your name', counterText: ''),
+        ),
+        const SizedBox(height: Gap.m),
+        Text(
+          'Tap where the shop stands, or type its street. The map in this version of the app is ${widget.town.name}.',
+        ),
+        const SizedBox(height: Gap.s),
+        TextField(
+          controller: _street,
+          maxLength: 60,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(labelText: 'Street of the shop', counterText: ''),
+          onChanged: (s) => setState(() => _place = widget.town.middleOf(s) ?? _place),
+        ),
+        const SizedBox(height: Gap.s),
+        SizedBox(
+          height: 260,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: TownMap(
+                  town: widget.town,
+                  paths: widget.paths,
+                  onPick: (p) => setState(() => _place = widget.town.contains(p) ? p : _place),
+                  pins: [if (_place case final p?) Pin(p, PinKind.mine, 'Shop')],
+                ),
+              ),
+              Positioned(left: 0, bottom: 0, child: Credit(widget.town.credit)),
+            ],
+          ),
+        ),
+        if (_wrong case final w?) ...[const SizedBox(height: Gap.s), Text(w, style: face(16, 600, color: Tone.red))],
+        const SizedBox(height: Gap.m),
+        WorkButton('Open the shop', _open),
+      ],
+    );
+  }
+}
+
+class _FormPage extends StatelessWidget {
+  const _FormPage({required this.title, required this.children, this.back = true});
+  final String title;
+  final bool back;
+  final List<Widget> children;
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: back,
+    child: Scaffold(
+      body: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 460),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (back)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: IconButton(
+                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.arrow_back),
+                        tooltip: 'Back',
+                      ),
+                    ),
+                  Text(title, style: Theme.of(context).textTheme.headlineLarge),
+                  const SizedBox(height: Gap.s),
+                  ...children,
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
