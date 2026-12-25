@@ -107,6 +107,15 @@ class PhonePlace {
     if (_wanted) _again = Timer(const Duration(seconds: 12), _try);
   }
 
+  /// Asked for only while there is a round to follow.
+  void follow(Round? r) {
+    if (r != null && r.left && !r.over) {
+      unawaited(start());
+    } else {
+      stop();
+    }
+  }
+
   /// The round is over: nobody needs to know where the phone is.
   void stop() {
     _wanted = false;

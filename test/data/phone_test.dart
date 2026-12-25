@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:homestretch/data/phone.dart';
+import 'package:homestretch/domain/order.dart';
 
 /// A GPS that counts who listens to it.
 class _Gps extends GeolocatorPlatform {
@@ -24,12 +25,13 @@ void main() {
 
   test('GPS is asked only while the round lasts, and again on the next one', () async {
     final gps = GeolocatorPlatform.instance = _Gps(), place = PhonePlace();
-    await place.start();
-    expect(gps.listening, 1);
-    place.stop();
-    await pumpEventQueue();
-    expect(gps.listening, 0);
-    await place.start();
+    final waiting = Round(id: 'r', driver: 'd', name: 'Ife');
+    final away = waiting.copy(setOffAt: DateTime.now()), over = away.copy(finishedAt: DateTime.now());
+    for (final (round, on) in [(null, 0), (waiting, 0), (away, 1), (away, 1), (over, 0), (away, 1)]) {
+      place.follow(round);
+      await pumpEventQueue();
+      expect(gps.listening, on);
+    }
     expect(gps.listening, 1);
     place.dispose();
     await pumpEventQueue();

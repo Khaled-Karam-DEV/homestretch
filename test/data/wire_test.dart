@@ -160,7 +160,10 @@ void main() {
     };
     final a = SetOff(newId(), at: DateTime.utc(2026, 12, 25, 10, 40));
     await wire.act(a);
-    expect(await got.future, {
+    final said = (await got.future)! as Map<String, Object?>;
+    final sent = DateTime.parse((said['body']! as Map).remove('sent') as String);
+    expect(DateTime.now().difference(sent).inSeconds.abs(), lessThan(30));
+    expect(said, {
       'act_id': a.id,
       'kind': 'set_off',
       'body': {'round': a.round, 'at': '2026-12-25T10:40:00.000Z'},

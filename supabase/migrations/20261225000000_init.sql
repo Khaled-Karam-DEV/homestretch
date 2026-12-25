@@ -119,6 +119,7 @@ create table public.proofs (
 -- Rule 1. No state of the code can get round a key.
 alter table public.orders add constraint delivered_needs_a_photo
   foreign key (proof_of) references public.proofs (order_id);
+create index orders_of_proof on public.orders (proof_of); -- or deleting a proof reads every order
 
 create table public.takings (
   order_id uuid primary key references public.orders (id) on delete cascade,
@@ -294,19 +295,25 @@ exception when unique_violation then
   return '{"no":"already_in"}';
 end $$;
 
--- The first code again, as a new one, or [kept]: it is on paper, and is not shown any more.
-create function public.first_code(kept boolean) returns jsonb
+-- The first code again, as a new one. Or, with [paper], what the owner has written
+-- down: if that is the right one, it is not shown any more.
+create function public.first_code(paper text default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare me public.people := private.me(); code text := private.new_code(20);
 begin
   perform 1 from public.shops s where s.id = me.shop_id for no key update;
   me := private.me(); -- another phone may have put this one out while it waited
-  update public.shops s set
-    first_code = case when kept then s.first_code else private.hash(code) end,
-    code_kept = coalesce(kept, false)
-    where s.id = me.shop_id and me.first and not s.code_kept;
-  if not found then return '{"no":"not_allowed"}'; end if;
-  return jsonb_build_object('ok', true, 'code', case when not kept then code end);
+  if not exists (select 1 from public.shops s where s.id = me.shop_id and me.first
+      and (not s.code_kept or s.first_code = private.hash(paper))) then
+    return '{"no":"not_allowed"}';
+  end if;
+  if paper is null then
+    update public.shops s set first_code = private.hash(code) where s.id = me.shop_id;
+    return jsonb_build_object('ok', true, 'code', code);
+  end if;
+  update public.shops s set code_kept = true where s.id = me.shop_id and s.first_code = private.hash(paper);
+  if not found then return '{"no":"bad_code"}'; end if;
+  return '{"ok":true}';
 end $$;
 
 -- With [driver], the code gives a driver who is already here a new phone: their
@@ -461,6 +468,15 @@ begin
   return null;
 end $$;
 
+-- A time by the phone's clock. The phone says what its clock showed when it sent the
+-- act, so a clock that is wrong is put right. Two minutes are the slowness of a signal.
+create function private.phone_time(b jsonb, what text) returns timestamptz
+language sql stable set search_path = '' as $$
+  select (b ->> what)::timestamptz + case
+    when abs(extract(epoch from now() - (b ->> 'sent')::timestamptz)) > 120 then now() - (b ->> 'sent')::timestamptz
+    else interval '0' end
+$$;
+
 -- The order of the shop, locked. Every act takes the order first and the round second.
 create function private.lock_order(me public.people, b jsonb) returns public.orders
 language sql security definer set search_path = '' as $$
@@ -548,7 +564,7 @@ end $$;
 
 create function private.set_off(me public.people, b jsonb) returns text
 language plpgsql security definer set search_path = '' as $$
-declare r public.rounds; at timestamptz := (b ->> 'at')::timestamptz;
+declare r public.rounds; at timestamptz := private.phone_time(b, 'at');
 begin
   if me.role <> 'driver' then return 'not_allowed'; end if;
   select * into r from public.rounds x
@@ -594,7 +610,7 @@ begin
     return 'no_proof';
   end if;
   if (b ->> 'cash')::integer is distinct from o.cash_cents then return 'wrong_cash'; end if;
-  lat := (b ->> 'lat')::float8; lng := (b ->> 'lng')::float8; taken := (b ->> 'taken')::timestamptz;
+  lat := (b ->> 'lat')::float8; lng := (b ->> 'lng')::float8; taken := private.phone_time(b, 'taken');
   if taken is null then return 'bad_input'; end if;
   -- A phone's clock can be wrong. The photo was taken after the van left and before now.
   insert into public.proofs (order_id, driver_id, photo, taken_at, lat, lng, away_m)
@@ -856,7 +872,7 @@ revoke all on all functions in schema public, private from public, anon, authent
 grant execute on function public.track(text), public.track_photo(text) to anon, authenticated;
 grant execute on function
   public.open_shop(text, text, float8, float8), public.invite_driver(text, uuid), public.use_code(text),
-  public.new_owner_code(), public.first_code(boolean), public.act(uuid, text, jsonb), public.report_place(float8, float8),
+  public.new_owner_code(), public.first_code(text), public.act(uuid, text, jsonb), public.report_place(float8, float8),
   public.whoami(), public.board(), public.earlier(timestamptz), public.my_round(), public.photo(uuid)
   to authenticated;
 alter default privileges in schema public revoke all on tables from anon, authenticated;

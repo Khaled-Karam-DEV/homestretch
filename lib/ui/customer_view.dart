@@ -98,6 +98,7 @@ class _CustomerViewState extends State<CustomerView> {
               ),
             ),
           ),
+          // Also the only thing here to reach with Tab. Without one, the demo's three views become a trap for the keyboard.
           Positioned(left: 0, bottom: 0, child: Credit(widget.town.credit)),
           if (_live.lost)
             Positioned(

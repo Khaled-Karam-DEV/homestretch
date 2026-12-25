@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -21,9 +22,10 @@ import '../town.dart';
 class _Shop implements ShopDepot {
   _Shop(this.ledger);
   final Ledger ledger;
-  bool cut = false, shut = false, kept = true, loseAnswers = false;
+  bool links = false, cut = false, shut = false, kept = true, loseAnswers = false;
+  String code = 'OLDPAPER';
   int asked = 0;
-  final heard = <Act>[], firstCodes = <bool>[], before = <DateTime?>[];
+  final heard = <Act>[], firstCodes = <String?>[], before = <DateTime?>[];
   List<Board> old = [];
   @override
   Stream<void> get news => const Stream.empty();
@@ -57,11 +59,17 @@ class _Shop implements ShopDepot {
   }
 
   @override
-  Future<(String?, Refusal?)> firstCode({bool kept = false}) async {
-    firstCodes.add(kept);
+  Future<(String?, Refusal?)> firstCode({String? paper}) async {
+    firstCodes.add(paper);
     _may();
-    if (kept) this.kept = true;
-    return (kept ? null : 'ABCDEFGHJKMNPQRSTUVW', null);
+    if (paper == null) {
+      code = 'ABCDEFGHJKMNPQRSTUVW';
+      if (loseAnswers) throw const Unreachable();
+      return (code, null);
+    }
+    if (paper != code) return (null, Refusal.badCode);
+    kept = true;
+    return (null, null);
   }
 
   @override
@@ -71,7 +79,7 @@ class _Shop implements ShopDepot {
   @override
   Future<(String?, Refusal?)> newCode() async => (null, Refusal.notAllowed);
   @override
-  String? link(Order o) => null;
+  String? link(Order o) => links ? 'https://x.test/#/t/${o.token}' : null;
 }
 
 class _Customer implements CustomerDepot {
@@ -165,13 +173,30 @@ void main() {
     await show(t, page());
     await press(t, find.text('Sort it out'));
     expect(shop.firstCodes, isEmpty, reason: 'looking makes no new code');
+    await t.enterText(find.byType(TextField), 'OLDPAPER');
     shop.cut = true;
-    await press(t, find.text('I have it on paper'));
+    await press(t, find.text('Check my paper'));
     expect(find.textContaining('No answer'), findsWidgets, reason: 'a lost answer is said, and the page stays');
     shop.cut = false;
-    await press(t, find.text('I have it on paper'));
-    expect(shop.firstCodes, [true, true]);
+    await press(t, find.text('Check my paper'));
+    expect(shop.firstCodes, ['OLDPAPER', 'OLDPAPER']);
     expect(find.text('Sort it out'), findsNothing);
+  });
+
+  testWidgets('a paper code that died with a lost answer is not taken for the right one', (t) async {
+    shop.kept = false;
+    await show(t, page());
+    await press(t, find.text('Sort it out'));
+    shop.loseAnswers = true;
+    await press(t, find.text('Show me a new one'));
+    shop.loseAnswers = false;
+    await t.enterText(find.byType(TextField), 'OLDPAPER');
+    await press(t, find.text('Check my paper'));
+    expect(find.textContaining('not the code that works now'), findsOneWidget);
+    expect(shop.kept, isFalse);
+    await press(t, find.text('Show me a new one'));
+    await press(t, find.text('I wrote it down'));
+    expect(shop.kept, isTrue);
   });
 
   testWidgets('a new first code says that the older one is dead, and stays until the shop knows it is written', (
@@ -180,7 +205,7 @@ void main() {
     shop.kept = false;
     await show(t, page());
     await press(t, find.text('Sort it out'));
-    expect(find.textContaining('An older one stops working'), findsOneWidget);
+    expect(find.textContaining('an older one stops working'), findsOneWidget);
     await press(t, find.text('Show me a new one'));
     expect(find.text('ABCDE FGHJK MNPQR STUVW'), findsOneWidget);
     expect(find.textContaining('cross out any older one'), findsOneWidget);
@@ -224,12 +249,16 @@ void main() {
       shop: b.shop,
       drivers: const [],
       orders: b.orders,
-      rounds: [for (var i = 0; i < n; i++) b.rounds.single.copy(finishedAt: end.subtract(Duration(days: i)))],
+      rounds: [
+        // Two of them on the first day.
+        for (var i = 0; i < n; i++) b.rounds.single.copy(finishedAt: end.subtract(Duration(days: max(0, i - 1)))),
+      ],
     );
     shop.old = [of(20), of(1)];
     await show(t, page());
     await press(t, find.text('Earlier rounds'));
     expect(find.text('Friday 18 December'), findsOneWidget);
+    expect(find.text('Thursday 17 December', skipOffstage: false), findsOneWidget);
     expect(find.text('€7.00 in cash'), findsWidgets);
     expect(find.text('Last door at 11:05, 1 delivered'), findsWidgets);
     await press(t, find.text('Oonagh Breen').first);
@@ -243,8 +272,25 @@ void main() {
       maxScrolls: 80,
     );
     await press(t, find.text('Show older ones'));
-    expect(shop.before, [null, end.subtract(const Duration(days: 19))]);
+    expect(shop.before, [null, end.subtract(const Duration(days: 18))]);
     expect(find.text('Show older ones'), findsNothing);
+  });
+
+  testWidgets('a link is offered only while it opens', (t) async {
+    final o = out(), start = later;
+    ledger.act(ife.id, aDelivery(o));
+    final b = ledger.board();
+    shop.links = true;
+    for (final (days, there) in [(29, true), (31, false)]) {
+      later = start + Duration(days: days);
+      shop.old = [Board(shop: ledger.board().shop, drivers: const [], rounds: b.rounds, orders: b.orders)];
+      await show(t, page());
+      await press(t, find.text('Earlier rounds'));
+      await press(t, find.text('Oonagh Breen').first);
+      expect(find.byType(FetchedPhoto), findsOneWidget);
+      expect(find.text('Copy the customer’s link'), there ? findsOneWidget : findsNothing, reason: '$days days');
+      await t.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('no earlier rounds, and no answer about them', (t) async {

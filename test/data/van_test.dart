@@ -48,6 +48,14 @@ void main() {
     open.clear();
   });
 
+  /// Waits for it, however busy the computer is.
+  Future<void> until(bool Function() there) async {
+    for (var i = 0; i < 1500 && !there(); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(there(), isTrue);
+  }
+
   Order seen(Van v, int i) => v.load!.orders.firstWhere((o) => o.id == orders[i]);
 
   test('a whole round without signal, through a closed app, arrives once and in order', () async {
@@ -216,7 +224,7 @@ void main() {
     await v.send();
     expect([v.waiting.length, line.heard.length], [1, 0]);
     line.cut = false;
-    await Future<void>.delayed(const Duration(milliseconds: 5500));
+    await until(() => v.waiting.isEmpty);
     expect([v.waiting.length, line.heard.length, v.signal], [0, 1, true]);
   });
 
@@ -228,8 +236,7 @@ void main() {
     ledger
       ..act(boss, a)
       ..act(boss, HandOut(a.order, line.who));
-    await Future<void>.delayed(const Duration(milliseconds: 200));
-    expect(v.load!.orders, hasLength(4));
+    await until(() => v.load!.orders.length == 4);
   });
 
   test('after a start without signal it asks whose phone this is before it sends', () async {

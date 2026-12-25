@@ -94,7 +94,10 @@ class _ShopViewState extends State<ShopView> {
           board: b,
           photo: () => widget.depot.photo(o.id),
           act: _do,
-          onLink: widget.onFollow == null && widget.depot.link(now) == null
+          onLink:
+              (widget.onFollow == null && widget.depot.link(now) == null) ||
+                  // The link does not open any more.
+                  (now.doneAt != null && b.shop.now.difference(now.doneAt!) > const Duration(days: 30))
               ? null
               : () async {
                   if (widget.onFollow case final follow?) {
@@ -305,12 +308,23 @@ class _FirstCode extends StatefulWidget {
 }
 
 class _FirstCodeState extends State<_FirstCode> {
+  final _paper = TextEditingController();
   String? _code, _wrong;
 
-  Future<void> _ask({required bool kept}) async {
+  @override
+  void dispose() {
+    _paper.dispose();
+    super.dispose();
+  }
+
+  Future<void> _ask([String? paper]) async {
+    if (paper != null && paper.trim().isEmpty) return setState(() => _wrong = 'Type the code from your paper first.');
     try {
-      final (code, _) = await widget.depot.firstCode(kept: kept);
+      final (code, no) = await widget.depot.firstCode(paper: paper);
       if (!mounted) return;
+      if (no == Refusal.badCode) {
+        return setState(() => _wrong = 'That is not the code that works now. Look again, or get a new one.');
+      }
       // Without a code it is on paper by now, or this phone may not know it.
       if (code == null) return Navigator.pop(context);
       setState(() {
@@ -330,11 +344,23 @@ class _FirstCodeState extends State<_FirstCode> {
       const SizedBox(height: Gap.s),
       Text(
         _code == null
-            ? 'If this phone is lost or stolen, the shop’s first code opens your shop on another one and puts every other phone out. If you do not have it on paper, get a new one. An older one stops working then.'
+            ? 'If this phone is lost or stolen, the shop’s first code opens your shop on another one and puts every other phone out. Type the code from your paper, so that you know it is the right one. Or get a new one: an older one stops working then.'
             : 'Write this code on paper and keep it like a key. It is the only one that works: cross out any older one.',
       ),
       const SizedBox(height: Gap.m),
-      if (_code case final c?) ...[CodeWords(c), const SizedBox(height: Gap.m)],
+      if (_code case final c?)
+        CodeWords(c)
+      else
+        TextField(
+          controller: _paper,
+          autocorrect: false,
+          enableSuggestions: false,
+          maxLength: 30,
+          textCapitalization: TextCapitalization.characters,
+          style: face(20, 800),
+          decoration: const InputDecoration(labelText: 'The code on your paper', counterText: ''),
+        ),
+      const SizedBox(height: Gap.m),
       if (_wrong case final w?) ...[
         Semantics(
           liveRegion: true,
@@ -342,11 +368,8 @@ class _FirstCodeState extends State<_FirstCode> {
         ),
         const SizedBox(height: Gap.s),
       ],
-      WorkButton(_code == null ? 'I have it on paper' : 'I wrote it down', () => _ask(kept: true)),
-      if (_code == null) ...[
-        const SizedBox(height: Gap.s),
-        WorkButton('Show me a new one', () => _ask(kept: false), quiet: true),
-      ],
+      WorkButton(_code == null ? 'Check my paper' : 'I wrote it down', () => _ask(_code ?? _paper.text)),
+      if (_code == null) ...[const SizedBox(height: Gap.s), WorkButton('Show me a new one', _ask, quiet: true)],
     ],
   );
 }

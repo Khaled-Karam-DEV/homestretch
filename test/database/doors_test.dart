@@ -261,6 +261,7 @@ void main() {
   });
 
   group('codes', () {
+    String spacedOut(String c) => [for (var i = 0; i < 20; i += 5) c.substring(i, i + 5).toLowerCase()].join(' ');
     Future<Json> use(Phone p, String code) => p.ask('public.use_code(@c)', {'c': code});
     test('a driver’s code works once, however it is typed', () async {
       final code = (await w.owner.ask("public.invite_driver('Sol')"))['code']! as String;
@@ -351,15 +352,20 @@ void main() {
       final lost = await p.openShop(), code = await p.openShop();
       expect((await use(await stranger(), lost))['no'], 'bad_code');
       expect((await p.ask('public.board()'))['code_kept'], isFalse);
-      final shown = (await p.ask('public.first_code(false)'))['code']! as String;
+      final shown = (await p.ask('public.first_code()'))['code']! as String;
       expect((await use(await stranger(), code))['no'], 'bad_code');
-      expect((await p.ask('public.first_code(true)'))['ok'], true);
+      Future<Json> paper(Phone x, String c) => x.ask('public.first_code(@c)', {'c': c});
+      expect((await paper(p, code))['no'], 'bad_code', reason: 'the older one is dead');
+      expect((await p.ask('public.board()'))['code_kept'], isFalse);
+      expect((await paper(p, spacedOut(shown)))['ok'], true);
+      expect((await paper(p, shown))['ok'], true, reason: 'the yes got lost');
+      expect((await paper(p, code))['no'], 'not_allowed');
       expect((await p.ask('public.board()'))['code_kept'], isTrue);
-      expect((await p.ask('public.first_code(false)'))['no'], 'not_allowed');
+      expect((await p.ask('public.first_code()'))['no'], 'not_allowed');
       expect((await p.ask("public.open_shop('A', 'B', 1, 1)"))['no'], 'already_in');
       final next = await stranger();
       expect((await use(next, shown))['alone'], isTrue);
-      expect((await next.ask('public.first_code(false)'))['no'], 'not_allowed');
+      expect((await next.ask('public.first_code()'))['no'], 'not_allowed');
     });
     test('codes made or used at the same moment as a new shop code: no way in, no deadlock', () async {
       for (var i = 0; i < 12; i++) {
@@ -494,7 +500,7 @@ void main() {
         final wait = [use(back, code)];
         await Future<void>.delayed(const Duration(milliseconds: 300));
         wait
-          ..add(thief[0].ask('public.first_code(false)'))
+          ..add(thief[0].ask('public.first_code()'))
           ..add(thief[1].ask("public.open_shop('A', 'B', 1, 1)"));
         await Future<void>.delayed(const Duration(milliseconds: 300));
         said = Future.wait(wait);
@@ -607,6 +613,41 @@ void main() {
       expect({
         for (final o in [...a.orders, ...b.orders]) o.id,
       }, all);
+    });
+    test('what is deleted is found by an index, or one shop’s cleaning would stop every shop', () async {
+      final bare = await db.execute(
+        '''
+        select c.conrelid::regclass::text || '.' || a.attname from pg_constraint c
+        join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]
+        where c.contype = 'f' and c.confrelid in ('public.orders'::regclass, 'public.proofs'::regclass, 'public.rounds'::regclass)
+          and not exists (select 1 from pg_index i where i.indrelid = c.conrelid and i.indkey[0] = c.conkey[1] and i.indpred is null)''',
+      );
+      expect([for (final r in bare) r[0]], isEmpty);
+    });
+    test('a phone whose clock is wrong is put right, with and without a signal', () async {
+      for (final wrong in [const Duration(hours: -1), const Duration(minutes: 50)]) {
+        final a = anOrder();
+        await w.act(boss, a);
+        await w.act(boss, HandOut(a.order, ife));
+        final round = (await w.load(ife)).round!.id;
+        await db.execute(
+          Sql.named("update public.rounds set opened_at = now() - interval '3 hours' where id = @r::uuid"),
+          parameters: {'r': round},
+        );
+        final real = DateTime.now(),
+            left = real.subtract(const Duration(minutes: 40)),
+            taken = real.subtract(const Duration(minutes: 20));
+        Future<void> send(Act x) async => expect(
+          answer(
+            await w.of(ife).raw(x.id, x.kind, {...x.body, 'sent': DateTime.now().add(wrong).toUtc().toIso8601String()}),
+          ),
+          isNull,
+        );
+        await send(SetOff(round, at: left.add(wrong)));
+        await send(aDelivery(a.order, taken: taken.add(wrong)));
+        final o = (await w.board()).orders.firstWhere((o) => o.id == a.order);
+        expect(o.takenAt!.difference(taken).inSeconds.abs(), lessThan(20), reason: '$wrong');
+      }
     });
     test('a link opens for 30 days after the end', () async {
       final o = await delivered(ife);

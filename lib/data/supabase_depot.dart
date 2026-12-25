@@ -68,7 +68,8 @@ class Wire {
     await map('act', {
       'act_id': a.id,
       'kind': a.kind,
-      'body': a.body,
+      // What this phone's clock shows, so that the server can put a wrong one right.
+      'body': {...a.body, 'sent': DateTime.now().toUtc().toIso8601String()},
     }, a is Deliver ? const Duration(seconds: 75) : const Duration(seconds: 15)),
   );
 
@@ -153,7 +154,7 @@ class SupabaseShop implements ShopDepot {
   @override
   Future<(String?, Refusal?)> newCode() => _code('new_owner_code');
   @override
-  Future<(String?, Refusal?)> firstCode({bool kept = false}) => _code('first_code', {'kept': kept});
+  Future<(String?, Refusal?)> firstCode({String? paper}) => _code('first_code', {'paper': paper});
   @override
   String? link(Order o) => _page.isEmpty ? null : '$_page#/t/${o.token}';
 }

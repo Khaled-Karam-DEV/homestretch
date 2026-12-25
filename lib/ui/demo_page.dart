@@ -198,8 +198,6 @@ class _PaneState extends State<_Pane> {
           },
           child: Navigator(
             key: _nav,
-            // Or Tab would never come out of this view.
-            routeTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
             onGenerateRoute: (_) => MaterialPageRoute<void>(
               builder: (_) => Scaffold(
                 resizeToAvoidBottomInset: false,

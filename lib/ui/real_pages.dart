@@ -53,15 +53,7 @@ class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
     }
     final van = Van(SupabaseDriver(widget.wire), keep);
     if (!mounted) return van.dispose();
-    van.addListener(() {
-      // Asked for only once there is a round to follow.
-      final r = van.load?.round;
-      if (r != null && r.left && !r.over) {
-        unawaited(_place.start());
-      } else {
-        _place.stop();
-      }
-    });
+    van.addListener(() => _place.follow(van.load?.round));
     _place.fix.addListener(() {
       if (_place.fix.value case final f?) unawaited(van.seen(f));
     });
@@ -271,7 +263,7 @@ class _OpenShopPageState extends State<OpenShopPage> {
           const SizedBox(height: Gap.l),
           WorkButton('I wrote it down', () async {
             try {
-              await widget.wire.map('first_code', {'kept': true});
+              await widget.wire.map('first_code', {'paper': k});
             } on Unreachable {
               // The shop's page asks again.
             }
