@@ -38,6 +38,7 @@ class Take {
   Process? _film;
   int n = 0;
   Offset? finger;
+  DateTime? clock; // what the demo's clock shows when the film starts
   double speed = 1; // below 1 the day goes slower than the film
   final touches = <List<num>>[]; // frame, x, y
   final marks = <String, int>{};
@@ -46,6 +47,7 @@ class Take {
 
   Future<void> roll() => t.runAsync(() async {
     final s = t.view.physicalSize;
+    clock = day.now();
     _film = await Process.start(_env['FFMPEG']!, [
       ...['-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', '${s.width.round()}x${s.height.round()}'],
       ...[
@@ -101,9 +103,14 @@ class Take {
       await t.runAsync(() async {
         await _film!.stdin.close();
         if (await _film!.exitCode != 0) throw StateError('ffmpeg stopped');
-        File(
-          '${_env['FOOTAGE']}/$name.json',
-        ).writeAsStringSync(jsonEncode({'frames': n, 'marks': marks, 'touches': touches}));
+        File('${_env['FOOTAGE']}/$name.json').writeAsStringSync(
+          jsonEncode({
+            'frames': n,
+            'marks': marks,
+            'touches': touches,
+            'clock': clock!.difference(DateTime(clock!.year, clock!.month, clock!.day)).inMilliseconds / 1000,
+          }),
+        );
       });
     }
     await t.pumpWidget(const SizedBox());
