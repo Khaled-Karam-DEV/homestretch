@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homestretch/data/keep.dart';
 import 'package:homestretch/data/phone.dart' show NoCamera;
@@ -116,10 +117,38 @@ void main() {
     await leave(t);
   });
 
+  testWidgets('with the keyboard: a closed dialog gives the place back', (t) async {
+    await show(t);
+    bool on(String words) => find
+        .descendant(
+          of: find.widgetWithText(TextButton, words),
+          matching: find.byElementPredicate((e) => e == FocusManager.instance.primaryFocus?.context),
+        )
+        .evaluate()
+        .isNotEmpty;
+    for (var i = 0; i < 9 && !on('It can’t be delivered'); i++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.tab);
+      await t.pump();
+    }
+    expect(on('It can’t be delivered'), isTrue);
+    await t.sendKeyEvent(LogicalKeyboardKey.enter);
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pump();
+    await t.pump(const Duration(seconds: 1));
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(on('It can’t be delivered'), isTrue);
+    await leave(t);
+  });
+
   testWidgets('a camera that is closed without a photo delivers nothing', (t) async {
     await show(t, photo: (_) async => null);
     await t.tap(find.text('Photograph the door'));
-    await t.pump(const Duration(milliseconds: 400));
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
     expect(find.text('Can you see the order?'), findsNothing);
     expect(find.text('Photograph the door'), findsOneWidget);
     expect(van.waiting.where((k) => k.act is Deliver), isEmpty);
