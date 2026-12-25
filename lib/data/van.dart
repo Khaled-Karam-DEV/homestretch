@@ -24,6 +24,7 @@ class Van extends ChangeNotifier {
   Load? _shop; // what the shop said last, with the acts it has answered since
   final _line = <Kept>[];
   bool _signal = true, _ready = false, _closed = false;
+  bool _known = false; // the shop has said who this phone is, since it was opened
   Timer? _again, _late;
   int _answers = 0, _tries = 0;
   StreamSubscription<void>? _news;
@@ -41,8 +42,11 @@ class Van extends ChangeNotifier {
   bool get signal => _signal;
   List<Kept> get waiting => [
     for (final k in _line)
-      if (k.refused == null) k,
+      if (k.refused == null && (_shop == null || k.by == _shop!.me)) k,
   ];
+
+  /// Done on this phone by another driver. It would be refused if this one sent it.
+  int get othersWaiting => _line.where((k) => k.refused == null).length - waiting.length;
   List<Kept> get refused => [
     for (final k in _line)
       if (k.refused != null) k,
@@ -64,8 +68,8 @@ class Van extends ChangeNotifier {
     _news = _depot.news.listen((_) => refresh());
     _ready = _shop != null;
     _tell();
-    await send();
     await refresh();
+    await send();
   }
 
   void _tell() {
@@ -94,6 +98,7 @@ class Van extends ChangeNotifier {
         shutOut = signedOut = false;
         _shop = withLeftDoors(fresh, _shop);
         await _keep.saveLoad(_shop!);
+        _known = true;
         _heard();
       } while (_askAgain && !_closed);
     } on ShutOut {
@@ -110,7 +115,7 @@ class Van extends ChangeNotifier {
 
   /// Null when it is safe on the phone. The sending goes on by itself.
   Future<void> act(DriverAct a) async {
-    final k = Kept(a);
+    final k = Kept(a, by: _shop!.me);
     await _keep.add(k);
     _line.add(k);
     _tell();
@@ -136,6 +141,15 @@ class Van extends ChangeNotifier {
     _again?.cancel();
     _sendAgain = false;
     while (!_closed) {
+      if (waiting.isEmpty) return;
+      if (!_known) {
+        await refresh();
+        if (!_known) {
+          if (!_sendAgain) return;
+          _sendAgain = false;
+          continue;
+        }
+      }
       final k = waiting.firstOrNull;
       if (k == null) return;
       final Refusal? no;
@@ -176,6 +190,7 @@ class Van extends ChangeNotifier {
 
   Future<void> _out() async {
     shutOut = true;
+    _known = false;
     _shop = null;
     await _keep.forgetLoad();
     _tell();

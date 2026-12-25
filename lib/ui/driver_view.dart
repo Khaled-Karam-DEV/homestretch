@@ -243,6 +243,13 @@ class _DriverViewState extends State<DriverView> {
   }
 
   List<Widget> _refusals(BuildContext context) => [
+    if (widget.van.othersWaiting case final n when n > 0) ...[
+      const SizedBox(height: Gap.s),
+      Notice(
+        '${plural(n, 'thing')} another driver did on this phone ${n == 1 ? 'waits' : 'wait'} here. With a code for that driver’s new phone it is sent.',
+        icon: Icons.person_outline,
+      ),
+    ],
     for (final k in widget.van.refused) ...[
       const SizedBox(height: Gap.s),
       Notice(

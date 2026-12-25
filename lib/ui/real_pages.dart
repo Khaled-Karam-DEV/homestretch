@@ -46,7 +46,8 @@ class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
       // Without its memory the app could lose a delivery, so it does not start.
       if (!mounted) return;
       return setState(
-        () => _trouble = 'This phone does not let the app save anything. Without that a delivery could be lost.',
+        () => _trouble =
+            'The app can’t save anything on this phone, so a delivery could be lost. Free some space, then try again.',
       );
     }
     final van = Van(SupabaseDriver(widget.wire), keep);
@@ -83,7 +84,16 @@ class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(Gap.l),
-                child: Text(_trouble ?? 'Looking for your round', textAlign: TextAlign.center),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_trouble ?? 'Looking for your round', textAlign: TextAlign.center),
+                    if (_trouble != null) ...[
+                      const SizedBox(height: Gap.m),
+                      WorkButton('Try again', _open, quiet: true),
+                    ],
+                  ],
+                ),
               ),
             )
           : DriverView(

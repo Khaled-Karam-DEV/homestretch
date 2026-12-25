@@ -18,7 +18,15 @@ enum Refusal {
   alreadyIn('already_in', 'This phone already belongs to a shop.'),
   badCode('bad_code', 'That code does not work. Ask for a new one.'),
   wait('wait', 'Too many tries. Wait an hour.'),
-  tooMany('too_many', 'That is the most one shop can have in a day. Try again tomorrow.'),
+  tooMany('too_many', 'That is more than one shop can have at once. Finish some first, or try again tomorrow.'),
+  nameTaken(
+    'name_taken',
+    'A driver with that name is here already. For their new phone, use “New phone”. For somebody else, add a letter.',
+  ),
+  notFirst(
+    'not_first',
+    'Only the phone that opened the shop can do that. If it is lost, this one can, once the other has been away for seven days.',
+  ),
   nobody('nobody', 'This phone does not belong to a shop yet.');
 
   const Refusal(this.code, this.words);

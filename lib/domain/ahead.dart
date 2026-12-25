@@ -11,6 +11,7 @@ Load ahead(Load l, DriverAct a, DateTime now) {
     final orders = [for (final o in l.orders) o.id == order ? how(o) : o];
     final over = !orders.any((o) => o.state == OrderState.loaded);
     return Load(
+      me: l.me,
       shop: l.shop,
       orders: orders,
       round: r.copy(takings: r.takings + cash, finishedAt: over ? now : null),
@@ -21,6 +22,7 @@ Load ahead(Load l, DriverAct a, DateTime now) {
     SetOff() =>
       a.round == r.id && !r.left
           ? Load(
+              me: l.me,
               shop: l.shop,
               orders: l.orders,
               round: r.copy(setOffAt: now),
@@ -48,6 +50,7 @@ Load withLeftDoors(Load fresh, Load? old) {
   ];
   if (left.isEmpty) return fresh;
   return Load(
+    me: fresh.me,
     shop: fresh.shop,
     round: r,
     orders: [...fresh.orders, ...left]..sort((a, b) => (a.position ?? 0).compareTo(b.position ?? 0)),

@@ -28,12 +28,12 @@ void main() {
 
   test('a phone that writes nothing down says so, and the act can be done again', () async {
     final keep = await open();
-    await keep.add(Kept(aDelivery('1')));
+    await keep.add(Kept(aDelivery('1'), by: 'ife'));
     await lock(true);
-    await expectLater(keep.add(Kept(aDelivery('2'))), throwsA(isA<NotKept>()));
+    await expectLater(keep.add(Kept(aDelivery('2'), by: 'ife')), throwsA(isA<NotKept>()));
     expect([for (final k in await keep.acts()) k.act.about], ['1']);
     await lock(false);
-    await keep.add(Kept(aDelivery('2')));
+    await keep.add(Kept(aDelivery('2'), by: 'ife'));
     await keep.close();
     final again = await open();
     expect([for (final k in await again.acts()) k.act.about], ['1', '2']);
@@ -42,13 +42,31 @@ void main() {
 
   test('half a line from a full disk does not take the next act with it', () async {
     final keep = await open();
-    await keep.add(Kept(aDelivery('1')));
+    await keep.add(Kept(aDelivery('1'), by: 'ife'));
     file.writeAsStringSync('{"key":9,"store":"acts","value":{"id":"ha', mode: FileMode.append);
-    await keep.add(Kept(aDelivery('2')));
+    await keep.add(Kept(aDelivery('2'), by: 'ife'));
     await keep.close();
     final again = await open();
     expect([for (final k in await again.acts()) k.act.about], ['1', '2']);
     await again.close();
+  });
+
+  test('with no room even to tidy up it does not open, and opens again once there is room', () async {
+    final w = LedgerWorld(), ife = await w.driver('Ife');
+    var keep = await open();
+    await keep.add(Kept(aDelivery('1'), by: 'ife'));
+    await keep.saveLoad(await w.load(ife));
+    await keep.close();
+    final round = file.readAsLinesSync().lastWhere((l) => l.contains('"load"'));
+    file.writeAsStringSync('$round\n' * 40, mode: FileMode.append); // old lines, enough to be tidied away
+    // The store writes a new file beside the old one. Here it cannot.
+    final beside = Directory(join(dir.path, '~van.db'))..createSync();
+    File(join(beside.path, 'x')).writeAsStringSync('x');
+    await expectLater(open(), throwsA(anything));
+    beside.deleteSync(recursive: true);
+    keep = await open();
+    expect((await keep.acts()).single.act.about, '1');
+    await keep.close();
   });
 
   test('another account finds what waits, but not the round', () async {
@@ -57,7 +75,7 @@ void main() {
     await w.act(boss, a);
     expect(await w.act(boss, HandOut(a.order, ife)), isNull);
     await keep.saveLoad(await w.load(ife));
-    final k = Kept(aDelivery(a.order));
+    final k = Kept(aDelivery(a.order), by: 'ife');
     await keep.add(k);
     await keep.refuse(k, Refusal.wrongCash);
     await keep.close();

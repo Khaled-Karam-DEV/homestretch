@@ -29,6 +29,8 @@ create table public.people (
   shop_id uuid not null references public.shops (id) on delete cascade,
   role public.person_role not null,
   name text not null check (char_length(btrim(name)) between 1 and 60),
+  first boolean not null default false, -- the phone that opened the shop
+  seen_at timestamptz not null default now(), -- an owner's phone: when it last looked, to the hour
   left_at timestamptz
 );
 create unique index one_place_per_person on public.people (user_id) where left_at is null;
@@ -258,7 +260,8 @@ begin
   end if;
   insert into public.shops (name, lat, lng, owner_code)
     values (private.clean(shop_name), at_lat, at_lng, private.hash(code)) returning id into shop;
-  insert into public.people (user_id, shop_id, role, name) values (who, shop, 'owner', private.clean(owner_name));
+  insert into public.people (user_id, shop_id, role, name, first)
+    values (who, shop, 'owner', private.clean(owner_name), true);
   return jsonb_build_object('ok', true, 'code', code);
 exception when unique_violation then
   return '{"no":"already_in"}';
@@ -277,6 +280,11 @@ begin
     if called is null then return '{"no":"not_found"}'; end if;
   end if;
   if char_length(called) not between 1 and 60 then return '{"no":"bad_input"}'; end if;
+  -- Or a driver with a new phone would become somebody else, without their round.
+  if driver is null and exists (select 1 from public.people p
+    where p.shop_id = me.shop_id and p.role = 'driver' and p.left_at is null and lower(p.name) = lower(called)) then
+    return '{"no":"name_taken"}';
+  end if;
   -- A second code for the same person takes the place of the first.
   delete from public.invites i where i.shop_id = me.shop_id and (i.expires_at < now()
     or (i.used_at is null and i.name = called and i.person_id is not distinct from driver));
@@ -290,15 +298,28 @@ end $$;
 -- A driver's code works once. The shop's own long code opens the shop on another phone.
 create function public.use_code(code text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare who uuid := (select auth.uid()); found_invite public.invites; shop uuid;
+declare who uuid := (select auth.uid()); found_invite public.invites; shop uuid; me public.people;
 begin
   if who is null then return '{"no":"not_allowed"}'; end if;
   -- One at a time for each person, or many tries at once would all count as the first.
   perform pg_advisory_xact_lock(hashtextextended(who::text, 7));
-  if (private.me()).id is not null then return '{"no":"already_in"}'; end if;
+  me := private.me();
+  if me.role = 'owner' then return '{"no":"already_in"}'; end if;
   delete from public.wrong_codes w where w.user_id = who and w.at < now() - interval '1 hour';
   if (select count(*) from public.wrong_codes w where w.user_id = who) >= 10 then
     return '{"no":"wait"}';
+  end if;
+  if me.id is not null then
+    -- This phone drives already. It can still become the new phone of another
+    -- driver, if the wrong code was used on it first, and has no round.
+    perform 1 from public.people p where p.id = me.id for update;
+    if exists (select 1 from public.rounds r where r.driver_id = me.id and r.finished_at is null)
+      or not exists (select 1 from public.invites i where i.code = private.hash(use_code.code)
+        and i.shop_id = me.shop_id and i.person_id <> me.id and i.used_at is null and i.expires_at > now()) then
+      insert into public.wrong_codes (user_id) values (who);
+      return '{"no":"already_in"}';
+    end if;
+    update public.people set left_at = now() where id = me.id;
   end if;
   update public.invites i set used_at = now()
     where i.code = private.hash(use_code.code) and i.used_at is null and i.expires_at > now()
@@ -324,12 +345,23 @@ begin
 end $$;
 
 -- A new long code, for when the old one was seen by someone. The old one stops
--- working, and every other phone that opened the shop with it is out.
+-- working, codes for drivers that nobody used are gone, and every other phone
+-- that opened the shop is out. Only the first phone can do that, or whoever holds
+-- a seen code could put the owner out. If the first phone is lost, another one
+-- takes its place once it has not looked for seven days.
 create function public.new_owner_code() returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare me public.people := private.me(); code text := private.new_code(20);
 begin
+  perform 1 from public.shops s where s.id = me.shop_id for update;
+  me := private.me(); -- another phone may have put this one out while it waited
   if me.id is null or me.role <> 'owner' then return '{"no":"not_allowed"}'; end if;
+  if not me.first and exists (select 1 from public.people p where p.shop_id = me.shop_id and p.first
+    and p.left_at is null and p.seen_at > now() - interval '7 days') then
+    return '{"no":"not_first"}';
+  end if;
+  delete from public.invites i where i.shop_id = me.shop_id and i.used_at is null;
+  update public.people set first = (id = me.id) where shop_id = me.shop_id and role = 'owner';
   update public.shops set owner_code = private.hash(code) where id = me.shop_id;
   update public.people p set left_at = now()
     where p.shop_id = me.shop_id and p.role = 'owner' and p.id <> me.id and p.left_at is null;
@@ -635,10 +667,11 @@ $$;
 
 -- The shop's day: what is open, and what was finished in the last 18 hours.
 create function public.board() returns jsonb
-language plpgsql stable security definer set search_path = '' as $$
+language plpgsql security definer set search_path = '' as $$
 declare me public.people := private.me();
 begin
   if me.id is null or me.role <> 'owner' then return '{"no":"not_allowed"}'; end if;
+  update public.people set seen_at = now() where id = me.id and seen_at < now() - interval '1 hour';
   return jsonb_build_object(
     'shop', private.shop_json(me.shop_id),
     'drivers', coalesce((select jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name) order by p.name, p.id)
@@ -659,6 +692,7 @@ begin
     and (x.finished_at is null or x.finished_at > now() - interval '18 hours')
     order by x.finished_at desc nulls first limit 1;
   return jsonb_build_object(
+    'me', me.id,
     'shop', private.shop_json(me.shop_id),
     'round', case when r.id is not null then private.round_json(r) end,
     'orders', coalesce((select jsonb_agg(private.order_json(o, false) order by s.position)

@@ -131,7 +131,7 @@ class _CustomerViewState extends State<CustomerView> {
             if (van != null && !van.exact) ...[
               const SizedBox(height: Gap.s),
               Text(
-                'The van is somewhere in the green ring. You see it exactly once you’re next.',
+                'The van is somewhere in the green ring. You see it exactly once it is on its way to you.',
                 style: text.bodySmall,
               ),
             ],

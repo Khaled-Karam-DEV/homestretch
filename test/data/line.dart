@@ -10,7 +10,7 @@ import 'package:homestretch/domain/refusal.dart';
 class Line implements DriverDepot {
   Line(this.ledger, this.who);
   final Ledger ledger;
-  final String who;
+  String who;
   bool cut = false, loseAnswers = false, letIn = true, signedIn = true;
   Completer<void>? hold;
   final heard = <String>[];

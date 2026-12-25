@@ -278,6 +278,67 @@ void main() {
       expect((await other.ask('public.new_owner_code()'))['no'], 'not_allowed');
       expect((await w.board()).shop.feed, isNot(feed), reason: 'the old topic is known outside');
     });
+    test('codes for drivers made with a seen shop code are gone too', () async {
+      final other = await secondOwnerPhone();
+      final forIfe = (await other.ask("public.invite_driver('', @d::uuid)", {'d': ife}))['code']! as String;
+      final forSol = (await other.ask("public.invite_driver('Sol')"))['code']! as String;
+      await w.owner.ask('public.new_owner_code()');
+      for (final code in [forIfe, forSol]) {
+        final p = await Phone.open();
+        addTearDown(p.db.close);
+        expect((await use(p, code))['no'], 'bad_code');
+      }
+    });
+    test('whoever holds a seen shop code cannot put the owner out', () async {
+      final other = await secondOwnerPhone();
+      expect((await other.ask('public.new_owner_code()'))['no'], 'not_first');
+      expect((await w.owner.ask('public.board()'))['no'], isNull);
+    });
+    test('a first phone that is lost gives its place away after seven days, not before', () async {
+      final other = await secondOwnerPhone();
+      final db = await connect();
+      addTearDown(db.close);
+      Future<void> away(String time) => db.execute(
+        Sql.named('update public.people set seen_at = now() - @t::text::interval where user_id = @u::uuid'),
+        parameters: {'t': time, 'u': w.owner.user},
+      );
+      await away('6 days 23 hours');
+      expect((await other.ask('public.new_owner_code()'))['no'], 'not_first');
+      await away('8 days');
+      await w.owner.ask('public.board()'); // it was only on holiday
+      expect((await other.ask('public.new_owner_code()'))['no'], 'not_first');
+      await away('8 days');
+      expect((await other.ask('public.new_owner_code()'))['code'], isNotNull);
+      expect((await w.owner.ask('public.board()'))['no'], 'not_allowed');
+      expect((await other.ask('public.new_owner_code()'))['code'], isNotNull, reason: 'it is the first phone now');
+    });
+    test('two owner phones that ask at the same moment never both end up outside', () async {
+      for (var i = 0; i < 10; i++) {
+        final other = await secondOwnerPhone();
+        await Future.wait([
+          for (final p in [w.owner, other]) p.ask('public.new_owner_code()'),
+        ]);
+        expect((await w.owner.ask('public.board()'))['no'], isNull);
+      }
+    });
+    test('a second driver with the same name is refused; the wrong code first is no dead end', () async {
+      expect((await w.owner.ask("public.invite_driver(' ife ADEYEMI ')"))['no'], 'name_taken');
+      final extra = (await w.owner.ask("public.invite_driver('Ife A')"))['code']! as String;
+      final phone = await Phone.open();
+      addTearDown(phone.db.close);
+      expect((await use(phone, extra))['ok'], true);
+      final right = (await w.owner.ask("public.invite_driver('', @d::uuid)", {'d': ife}))['code']! as String;
+      expect((await use(phone, right))['ok'], true);
+      expect((await phone.ask('public.my_round()'))['me'], ife);
+      expect((await w.board()).drivers, hasLength(2), reason: 'the extra one is gone');
+      expect((await use(phone, right))['no'], 'already_in');
+    });
+    test('a driver in the middle of a round does not turn into another one', () async {
+      await out(tomasz);
+      final code = (await w.owner.ask("public.invite_driver('', @d::uuid)", {'d': ife}))['code']! as String;
+      expect((await use(w.of(tomasz), code))['no'], 'already_in');
+      expect((await w.of(ife).ask('public.my_round()'))['no'], isNull);
+    });
     test('a driver with a lost phone goes on with a new one, in the middle of the round', () async {
       final a = await out(ife, cash: 700);
       final lost = w.of(ife);

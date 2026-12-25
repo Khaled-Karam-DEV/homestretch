@@ -128,6 +128,31 @@ void main() {
     expect(ledger.load(line.who).round!.takings, 1000);
   });
 
+  test('another driver on this phone does not send, or use up, what the first one did', () async {
+    var v = await switchOn();
+    await v.act(SetOff(v.load!.round!.id));
+    await v.send();
+    line.cut = true;
+    await v.act(aDelivery(orders[0], cash: 1000));
+    await v.send();
+    final first = line.who;
+    final tomasz = Driver(newId(), 'Tomasz Wilk');
+    ledger.addDriver(tomasz);
+    line
+      ..cut = false
+      ..who = tomasz.id;
+    v = Van(line, await Keep.open(phone, 'van.db', user: 'another account'));
+    open.add(v);
+    await v.open();
+    expect([v.waiting.length, v.othersWaiting, v.refused.length], [0, 1, 0]);
+    line.who = first;
+    v = Van(line, await Keep.open(phone, 'van.db', user: 'the first one again'));
+    open.add(v);
+    await v.open();
+    expect([v.waiting.length, v.othersWaiting], [0, 0]);
+    expect(ledger.load(first).round!.takings, 1000);
+  });
+
   test('a phone that is not let in forgets the round, but not the delivery', () async {
     var v = await switchOn();
     await v.act(SetOff(v.load!.round!.id));

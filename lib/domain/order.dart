@@ -201,16 +201,19 @@ class Board {
 
 /// The driver's own van.
 class Load {
-  const Load({required this.shop, this.round, this.orders = const []});
+  const Load({required this.me, required this.shop, this.round, this.orders = const []});
   factory Load.of(Json j) => Load(
+    me: j['me']! as String,
     shop: Shop.of(j['shop']),
     round: j['round'] == null ? null : Round.of((j['round']! as Map).cast<String, Object?>()),
     orders: [for (final o in _list(j['orders'])) Order.of(o)],
   );
+  final String me; // the driver, whatever phone they have
   final Shop shop;
   final Round? round;
   final List<Order> orders;
   Json toJson() => {
+    'me': me,
     'shop': shop.toJson(),
     'round': round?.toJson(),
     'orders': [for (final o in orders) o.toJson()],

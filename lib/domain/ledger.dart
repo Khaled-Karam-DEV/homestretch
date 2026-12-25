@@ -279,6 +279,7 @@ class Ledger {
   Load load(String who) {
     final r = _open(who) ?? _rounds.where((r) => r.driver.id == who).lastOrNull;
     return Load(
+      me: who,
       shop: _shop,
       round: r == null ? null : _showRound(r),
       orders: r == null ? const [] : [for (final o in _stops(r)) _show(o)],

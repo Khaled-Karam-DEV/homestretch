@@ -593,7 +593,7 @@ class _PeopleState extends State<_People> {
             'Open this shop on another phone',
             () => _get(
               widget.depot.newCode,
-              'Opens the whole shop. The older code has stopped working, and other phones that had the shop open are out. Keep it like a key.',
+              'Opens the whole shop. The older code, drivers’ codes that nobody used, and other phones that had the shop open are out. Remove any driver above that you do not know. Keep this code like a key.',
             ),
             quiet: true,
           ),

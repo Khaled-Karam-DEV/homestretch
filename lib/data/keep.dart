@@ -6,8 +6,9 @@ import '../domain/refusal.dart';
 
 /// An act on its way to the shop.
 class Kept {
-  Kept(this.act, {this.refused, this.key});
+  Kept(this.act, {required this.by, this.refused, this.key});
   final DriverAct act;
+  final String by; // the driver who did it
   Refusal? refused;
   int? key; // its place in the line
 }
@@ -29,7 +30,7 @@ class Keep {
   Keep._(this._db, this._disk);
 
   /// The round belongs to [user] and is forgotten when somebody else signs in.
-  /// Acts are never forgotten: the shop answers them, whoever sends them.
+  /// Acts are never forgotten: they wait for the driver who did them.
   static Future<Keep> open(DatabaseFactory files, String path, {Disk? disk, String user = ''}) async {
     await disk?.mend();
     final keep = Keep._(await files.openDatabase(path), disk);
@@ -50,6 +51,7 @@ class Keep {
     for (final r in await _acts.find(_db, finder: Finder(sortOrders: [SortOrder(Field.key)])))
       Kept(
         DriverAct.of(r['id']! as String, r['kind']! as String, (r['body']! as Map).cast<String, Object?>()),
+        by: r['by']! as String,
         refused: Refusal.of(r['refused']),
         key: r.key,
       ),
@@ -58,7 +60,7 @@ class Keep {
   /// Done only when it is on the disk. Otherwise [NotKept], and nothing is remembered.
   Future<void> add(Kept k) async {
     await _disk?.mend();
-    final key = await _acts.add(_db, {'id': k.act.id, 'kind': k.act.kind, 'body': k.act.body});
+    final key = await _acts.add(_db, {'id': k.act.id, 'kind': k.act.kind, 'body': k.act.body, 'by': k.by});
     if (_disk != null && !await _disk.holds(k.act.id)) {
       await _acts.record(key).delete(_db);
       throw const NotKept();
