@@ -31,12 +31,13 @@ class _DemoPageState extends State<DemoPage> with SingleTickerProviderStateMixin
   Order? _followed;
   int _tab = 1;
   int _days = 0;
-  late final Ticker _ticker = createTicker(_tick);
+  late final Ticker _ticker; // made at once: made late, it would be made while closing
   Duration _last = Duration.zero;
 
   @override
   void initState() {
     super.initState();
+    _ticker = createTicker(_tick);
     unawaited(_begin());
     unawaited(_ticker.start());
   }

@@ -107,7 +107,7 @@ class StreetView extends StatefulWidget {
 }
 
 class StreetViewState extends State<StreetView> with SingleTickerProviderStateMixin {
-  late final Ticker _ticker = createTicker(_tick);
+  late final Ticker _ticker; // made at once: made late, it would be made while closing
   late Way _way;
   late Follow _follow;
   String _plan = '';
@@ -122,6 +122,7 @@ class StreetViewState extends State<StreetView> with SingleTickerProviderStateMi
   @override
   void initState() {
     super.initState();
+    _ticker = createTicker(_tick);
     widget.fix.addListener(_seen);
     _straight = widget.straight ? 1 : 0;
     _note = _straight;

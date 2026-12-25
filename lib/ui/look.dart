@@ -52,6 +52,12 @@ final homestretchTheme = ThemeData(
     bodySmall: face(14, 500, color: Tone.quiet),
     labelLarge: face(17, 700),
   ),
+  dialogTheme: DialogThemeData(
+    backgroundColor: Tone.paving,
+    titleTextStyle: face(22, 800, height: 1.2),
+    contentTextStyle: face(16, 500, height: 1.4),
+    shape: const RoundedRectangleBorder(borderRadius: Gap.radius),
+  ),
   splashFactory: InkSparkle.splashFactory,
   filledButtonTheme: FilledButtonThemeData(
     style: FilledButton.styleFrom(

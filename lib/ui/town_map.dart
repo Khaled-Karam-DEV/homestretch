@@ -55,9 +55,15 @@ class TownMap extends StatefulWidget {
 
 class _TownMapState extends State<TownMap> with SingleTickerProviderStateMixin {
   /// A van is heard of once in a while. In between it rolls to where it was last seen.
-  late final Ticker _ticker = createTicker(_roll);
+  late final Ticker _ticker; // made at once: made late, it would be made while closing
   late List<MapVan> _vans = widget.vans;
   Duration _last = Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_roll);
+  }
 
   void _roll(Duration t) {
     final s = min(.05, (t - _last).inMicroseconds / 1e6);
