@@ -17,6 +17,7 @@ import 'package:homestretch/ui/driver_view.dart';
 import 'package:homestretch/ui/look.dart';
 import 'package:homestretch/ui/shop_view.dart';
 import 'package:homestretch/ui/street_painter.dart';
+import 'package:homestretch/ui/street_view.dart';
 
 import '../test/town.dart';
 
@@ -24,6 +25,8 @@ const frame = Duration(microseconds: 16667);
 final _env = Platform.environment;
 final _whole = GlobalKey();
 final _paths = TownPaths(kinsale);
+final _straight = ValueNotifier(false);
+const _tall = Size(540, 960); // nothing but the road, as large as the film
 
 /// One day of the demo shop, moved on by the camera and by nothing else.
 class Take {
@@ -35,6 +38,7 @@ class Take {
   Process? _film;
   int n = 0;
   Offset? finger;
+  double speed = 1; // below 1 the day goes slower than the film
   final touches = <List<num>>[]; // frame, x, y
   final marks = <String, int>{};
 
@@ -62,8 +66,8 @@ class Take {
     final b = t.renderObject<RenderRepaintBoundary>(find.byKey(_whole));
     for (var i = 0; i < frames; i++) {
       if (n % 60 == 0) stdout.writeln('$name $n ${DateTime.now()}');
-      day.tick(frame);
-      await t.pump(frame);
+      day.tick(frame * speed);
+      await t.pump(frame * speed);
       await t.runAsync(() async {
         if (_film == null) return Future<void>.delayed(const Duration(milliseconds: 1));
         final im = await b.toImage(pixelRatio: ratio), d = await im.toByteData();
@@ -113,61 +117,81 @@ class Take {
 
 void main() {
   final photos = <int, Uint8List>{};
-  void film(String name, String who, Future<void> Function(Take) act, {Size size = const Size(393, 852)}) =>
-      testWidgets(name, (t) async {
-        t.view
-          ..devicePixelRatio = Take.ratio
-          ..physicalSize = size * Take.ratio
-          ..padding = t.view.viewPadding = FakeViewPadding(top: 50 * Take.ratio, bottom: 20 * Take.ratio);
-        addTearDown(t.view.reset);
-        await t.runAsync(() async {
-          final fonts = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List<Object?>;
-          for (final f in fonts.cast<Map<String, Object?>>()) {
-            final l = FontLoader(f['family']! as String);
-            for (final a in (f['fonts']! as List<Object?>).cast<Map<String, Object?>>()) {
-              l.addFont(rootBundle.load(a['asset']! as String));
-            }
-            await l.load();
-          }
-          for (var i = 1; i <= 15; i++) {
-            photos[i] ??= await doorPhoto(i);
-          }
-        });
-        DemoDay? opened;
-        unawaited(DemoDay.open(kinsale, (i) async => photos[i]!).then((d) => opened = d));
-        while (opened == null) {
-          await t.pump(const Duration(milliseconds: 5));
+  void film(
+    String name,
+    String who,
+    Future<void> Function(Take) act, {
+    Size size = const Size(393, 852),
+    EdgeInsets pad = EdgeInsets.zero,
+  }) => testWidgets(name, (t) async {
+    t.view
+      ..devicePixelRatio = Take.ratio
+      ..physicalSize = size * Take.ratio
+      ..padding = t.view.viewPadding = who == 'street'
+          ? FakeViewPadding.zero
+          : FakeViewPadding(top: 50 * Take.ratio, bottom: 20 * Take.ratio);
+    addTearDown(t.view.reset);
+    await t.runAsync(() async {
+      final fonts = jsonDecode(await rootBundle.loadString('FontManifest.json')) as List<Object?>;
+      for (final f in fonts.cast<Map<String, Object?>>()) {
+        final l = FontLoader(f['family']! as String);
+        for (final a in (f['fonts']! as List<Object?>).cast<Map<String, Object?>>()) {
+          l.addFont(rootBundle.load(a['asset']! as String));
         }
-        final day = opened!;
-        final view = switch (who) {
-          'shop' => ShopView(town: kinsale, paths: _paths, depot: day.shop),
-          'customer' => CustomerView(town: kinsale, paths: _paths, depot: day.customer(day.followed)),
-          _ => DriverView(
-            town: kinsale,
-            paths: _paths,
-            van: day.ife.van,
-            fix: day.ife.fix,
-            now: day.now,
-            takePhoto: (o) async => photos[o.number],
-            busy: (yes) => day.holds += yes ? 1 : -1,
-          ),
-        };
-        await t.pumpWidget(
-          RepaintBoundary(
-            key: _whole,
-            child: MaterialApp(
-              debugShowCheckedModeBanner: false,
-              theme: homestretchTheme,
-              home: Scaffold(body: SafeArea(bottom: false, child: view)),
-            ),
-          ),
-        );
-        final take = Take(t, name, day);
-        await take.run(20);
-        take.n = 0;
-        await act(take);
-        await take.cut();
-      }, timeout: const Timeout(Duration(minutes: 9)));
+        await l.load();
+      }
+      for (var i = 1; i <= 15; i++) {
+        photos[i] ??= await doorPhoto(i);
+      }
+    });
+    DemoDay? opened;
+    unawaited(DemoDay.open(kinsale, (i) async => photos[i]!).then((d) => opened = d));
+    while (opened == null) {
+      await t.pump(const Duration(milliseconds: 5));
+    }
+    final day = opened!;
+    final view = switch (who) {
+      'shop' => ShopView(town: kinsale, paths: _paths, depot: day.shop),
+      'street' => ListenableBuilder(
+        listenable: Listenable.merge([day.ife.van, _straight]),
+        builder: (context, _) => StreetView(
+          town: kinsale,
+          paths: _paths,
+          load: day.ife.van.load!,
+          fix: day.ife.fix,
+          straight: _straight.value,
+          photos: const {},
+          ahead: ValueNotifier(null),
+          padding: pad,
+        ),
+      ),
+      'customer' => CustomerView(town: kinsale, paths: _paths, depot: day.customer(day.followed)),
+      _ => DriverView(
+        town: kinsale,
+        paths: _paths,
+        van: day.ife.van,
+        fix: day.ife.fix,
+        now: day.now,
+        takePhoto: (o) async => photos[o.number],
+        busy: (yes) => day.holds += yes ? 1 : -1,
+      ),
+    };
+    await t.pumpWidget(
+      RepaintBoundary(
+        key: _whole,
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: homestretchTheme,
+          home: Scaffold(body: SafeArea(bottom: false, child: view)),
+        ),
+      ),
+    );
+    final take = Take(t, name, day);
+    await take.run(20);
+    take.n = 0;
+    await act(take);
+    await take.cut();
+  }, timeout: const Timeout(Duration(minutes: 9)));
 
   final setOff = find.text('Set off'), photo = find.text('Photograph the door');
   Future<void> leave(Take k) async {
@@ -211,19 +235,49 @@ void main() {
     await k.until(() => k.atDoor);
     k.n = 0;
     await k.roll();
-    await k.run(24);
+    await k.run(12);
     k
       ..mark('cut')
       ..day.ife.setSignal(on: false);
-    await k.run(40);
+    await k.run(20);
     await k.tap(photo, 'photo');
-    await k.run(50);
+    await k.run(38);
     await k.tap(find.text('Deliver'), 'deliver');
-    await k.run(100);
+    await k.run(54);
     k
       ..mark('back')
       ..day.ife.setSignal(on: true);
-    await k.run(90);
+    await k.run(100);
+  });
+
+  film('h-pull', 'street', size: _tall, pad: const EdgeInsets.fromLTRB(20, 300, 20, 40), (k) async {
+    k.speed = .832; // the way from the tangle to the street takes five beats
+    _straight.value = false;
+    final u = Way(kinsale, k.day.ife.van.load!).unroll;
+    File('${_env['FOOTAGE']}/route.json').writeAsStringSync(
+      jsonEncode({
+        'line': [
+          for (final p in u.line) [p.dx.round(), p.dy.round()],
+        ],
+        'stops': u.stops,
+      }),
+    );
+    await k.roll();
+    await k.run(30);
+    unawaited(k.day.ife.van.act(SetOff(k.day.ife.van.load!.round!.id)));
+    _straight.value = true;
+    k.mark('go');
+    await k.run(420);
+  });
+
+  film('h-end', 'street', size: _tall, pad: const EdgeInsets.fromLTRB(0, 430, 0, 10), (k) async {
+    _straight.value = true;
+    unawaited(k.day.ife.van.act(SetOff(k.day.ife.van.load!.round!.id)));
+    await k.until(() => k.next == 1);
+    await k.run(60);
+    k.n = 0;
+    await k.roll();
+    await k.run(300);
   });
 
   // Three phones, the same seconds of the same day.

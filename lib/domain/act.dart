@@ -117,7 +117,7 @@ sealed class DriverAct extends Act {
   DriverAct(super.id);
 
   static DriverAct of(String id, String kind, Json b) => switch (kind) {
-    'set_off' => SetOff(b['round']! as String, id: id),
+    'set_off' => SetOff(b['round']! as String, at: b['at'] == null ? null : DateTime.parse(b['at']! as String), id: id),
     'deliver' => Deliver(
       b['order']! as String,
       photo: base64Decode(b['photo']! as String),
@@ -132,14 +132,17 @@ sealed class DriverAct extends Act {
 }
 
 class SetOff extends DriverAct {
-  SetOff(this.round, {String? id}) : super(id);
+  SetOff(this.round, {this.at, String? id}) : super(id);
   final String round;
+
+  /// When the van left, by the phone's clock. Without it, the moment the act arrives.
+  final DateTime? at;
   @override
   String get kind => 'set_off';
   @override
   String get about => round;
   @override
-  Json get body => {'round': round};
+  Json get body => {'round': round, 'at': at?.toUtc().toIso8601String()};
 }
 
 class Deliver extends DriverAct {

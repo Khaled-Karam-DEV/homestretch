@@ -36,8 +36,8 @@ class _CustomerViewState extends State<CustomerView> {
     ),
     Tracking(state: OrderState.cancelled) => ('Cancelled', '${t.shop.name} cancelled this order.'),
     Tracking(state: OrderState.shelf, returned: final why?) => (
-      'Back at the shop',
-      '${why.words}. ${t.shop.name} has it again and will be in touch.',
+      'Not delivered',
+      '${why.toCustomer} ${t.shop.name} will be in touch.',
     ),
     Tracking(state: OrderState.shelf) => ('At the shop', '${t.shop.name} is getting it ready.'),
     Tracking(before: null) => ('In the van', '${t.driver} leaves soon.'),

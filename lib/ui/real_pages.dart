@@ -9,6 +9,7 @@ import '../data/supabase_depot.dart';
 import '../data/van.dart';
 import '../domain/refusal.dart';
 import '../map/town.dart';
+import 'customer_view.dart';
 import 'driver_view.dart';
 import 'look.dart';
 import 'parts.dart';
@@ -54,7 +55,12 @@ class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
     if (!mounted) return van.dispose();
     van.addListener(() {
       // Asked for only once there is a round to follow.
-      if (van.load?.round case final r? when r.left && !r.over) unawaited(_place.start());
+      final r = van.load?.round;
+      if (r != null && r.left && !r.over) {
+        unawaited(_place.start());
+      } else {
+        _place.stop();
+      }
     });
     _place.fix.addListener(() {
       if (_place.fix.value case final f?) unawaited(van.seen(f));
@@ -105,6 +111,27 @@ class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
               takePhoto: takePhoto,
               onCode: widget.onCode,
             ),
+    ),
+  );
+}
+
+/// What a customer's link opens.
+class LinkPage extends StatefulWidget {
+  const LinkPage({required this.town, required this.paths, required this.wire, required this.token, super.key});
+  final Town town;
+  final TownPaths paths;
+  final Wire wire;
+  final String token;
+  @override
+  State<LinkPage> createState() => _LinkPageState();
+}
+
+class _LinkPageState extends State<LinkPage> {
+  late final _order = SupabaseCustomer(widget.wire, widget.token);
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: CustomerView(town: widget.town, paths: widget.paths, depot: _order),
     ),
   );
 }

@@ -6,8 +6,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:homestretch/data/depot.dart';
 import 'package:homestretch/data/supabase_depot.dart';
 import 'package:homestretch/domain/act.dart';
+import 'package:homestretch/domain/order.dart';
 import 'package:homestretch/domain/refusal.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../rules/world.dart';
+
+class _Limits extends Wire {
+  _Limits(super.client);
+  final limits = <Duration>[];
+  @override
+  Future<Json> map(String name, [Map<String, Object?>? params, Duration limit = Duration.zero]) async {
+    limits.add(limit);
+    return {'ok': true};
+  }
+}
 
 /// What the app makes of every answer a server can give. A wrong guess here
 /// would throw a delivery away, or send it for ever.
@@ -129,6 +142,13 @@ void main() {
     await expectLater(SupabaseDriver(wire).act(SetOff(newId())), throwsA(isA<ShutOut>()));
   });
 
+  test('a photo gets more time than a word', () async {
+    final slow = _Limits(wire.client);
+    await slow.act(aDelivery(newId()));
+    await slow.act(SetOff(newId()));
+    expect(slow.limits, [const Duration(seconds: 75), const Duration(seconds: 15)]);
+  });
+
   test('the act is sent as the database wants it', () async {
     final got = Completer<Object?>();
     reply = (r) async {
@@ -138,12 +158,12 @@ void main() {
         ..write('{"ok":true}');
       await r.response.close();
     };
-    final a = SetOff(newId());
+    final a = SetOff(newId(), at: DateTime.utc(2026, 12, 25, 10, 40));
     await wire.act(a);
     expect(await got.future, {
       'act_id': a.id,
       'kind': 'set_off',
-      'body': {'round': a.round},
+      'body': {'round': a.round, 'at': '2026-12-25T10:40:00.000Z'},
     });
   });
 }

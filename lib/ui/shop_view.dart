@@ -82,12 +82,13 @@ class _ShopViewState extends State<ShopView> {
     if (a != null && mounted) say(context, 'On the shelf: ${a.customer}.');
   }
 
-  Future<void> _open(Order o) => showSlab<void>(
+  /// [from] is a board that does not change any more.
+  Future<void> _open(Order o, [Board? from]) => showSlab<void>(
     context,
     (context) => ListenableBuilder(
       listenable: _live,
       builder: (context, _) {
-        final b = _live.value!, now = b.orders.where((x) => x.id == o.id).firstOrNull ?? o;
+        final b = from ?? _live.value!, now = b.orders.where((x) => x.id == o.id).firstOrNull ?? o;
         return _OrderSheet(
           order: now,
           board: b,
@@ -224,36 +225,15 @@ class _ShopViewState extends State<ShopView> {
   }
 
   Future<void> _firstCode() async {
-    try {
-      final (code, _) = await widget.depot.firstCode();
-      if (code == null || !mounted) return _live.ask();
-      await showSlab<void>(
-        context,
-        (context) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Write this code on paper and keep it like a key. If this phone is lost or stolen, it opens your shop on another one and puts every other phone out.',
-            ),
-            const SizedBox(height: Gap.m),
-            CodeWords(code),
-            const SizedBox(height: Gap.m),
-            WorkButton('I wrote it down', () async {
-              try {
-                await widget.depot.firstCode(kept: true);
-              } on Unreachable {
-                // It is asked for again.
-              }
-              if (context.mounted) Navigator.pop(context);
-            }),
-          ],
-        ),
-      );
-      await _live.ask();
-    } on Unreachable {
-      if (mounted) say(context, 'No answer. Check your signal, then try again.');
-    }
+    await showSlab<void>(context, (_) => _FirstCode(widget.depot));
+    await _live.ask();
   }
+
+  Future<void> _before() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => _Before(depot: widget.depot, open: _open),
+    ),
+  );
 
   List<Widget> _list(Board b) {
     final text = Theme.of(context).textTheme;
@@ -282,7 +262,7 @@ class _ShopViewState extends State<ShopView> {
           'Your shop’s first code is not on paper yet. Without it a stolen phone keeps the shop.',
           bad: true,
           icon: Icons.key,
-          action: TextButton(style: onDark, onPressed: _firstCode, child: const Text('Show it')),
+          action: TextButton(style: onDark, onPressed: _firstCode, child: const Text('Sort it out')),
         ),
         const SizedBox(height: Gap.s),
       ],
@@ -310,7 +290,146 @@ class _ShopViewState extends State<ShopView> {
         const SizedBox(height: Gap.s),
         for (final (i, o) in b.stopsOf(r).indexed) _OrderRow(o, door: i + 1, onTap: () => _open(o)),
       ],
+      if (!widget.demo) ...[const SizedBox(height: Gap.l), WorkButton('Earlier rounds', _before, quiet: true)],
     ];
+  }
+}
+
+/// The key to the shop, until it is on paper. A new one ends the older one, so it
+/// is made only when somebody asks for it.
+class _FirstCode extends StatefulWidget {
+  const _FirstCode(this.depot);
+  final ShopDepot depot;
+  @override
+  State<_FirstCode> createState() => _FirstCodeState();
+}
+
+class _FirstCodeState extends State<_FirstCode> {
+  String? _code, _wrong;
+
+  Future<void> _ask({required bool kept}) async {
+    try {
+      final (code, _) = await widget.depot.firstCode(kept: kept);
+      if (!mounted) return;
+      // Without a code it is on paper by now, or this phone may not know it.
+      if (code == null) return Navigator.pop(context);
+      setState(() {
+        _code = code;
+        _wrong = null;
+      });
+    } on Unreachable {
+      if (mounted) setState(() => _wrong = 'No answer. Check your signal, then try again.');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text('The key to your shop', style: Theme.of(context).textTheme.headlineMedium),
+      const SizedBox(height: Gap.s),
+      Text(
+        _code == null
+            ? 'If this phone is lost or stolen, the shop’s first code opens your shop on another one and puts every other phone out. If you do not have it on paper, get a new one. An older one stops working then.'
+            : 'Write this code on paper and keep it like a key. It is the only one that works: cross out any older one.',
+      ),
+      const SizedBox(height: Gap.m),
+      if (_code case final c?) ...[CodeWords(c), const SizedBox(height: Gap.m)],
+      if (_wrong case final w?) ...[
+        Semantics(
+          liveRegion: true,
+          child: Text(w, style: face(16, 600, color: Tone.red)),
+        ),
+        const SizedBox(height: Gap.s),
+      ],
+      WorkButton(_code == null ? 'I have it on paper' : 'I wrote it down', () => _ask(kept: true)),
+      if (_code == null) ...[
+        const SizedBox(height: Gap.s),
+        WorkButton('Show me a new one', () => _ask(kept: false), quiet: true),
+      ],
+    ],
+  );
+}
+
+/// The rounds that the shop's day does not show any more, with their photos.
+class _Before extends StatefulWidget {
+  const _Before({required this.depot, required this.open});
+  final ShopDepot depot;
+  final Future<void> Function(Order, Board) open;
+  @override
+  State<_Before> createState() => _BeforeState();
+}
+
+class _BeforeState extends State<_Before> {
+  final _parts = <Board>[];
+  bool _more = true, _lost = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_ask());
+  }
+
+  Future<void> _ask() async {
+    try {
+      final b = await widget.depot.earlier(_parts.lastOrNull?.rounds.last.finishedAt);
+      if (!mounted) return;
+      setState(() {
+        _lost = false;
+        _more = b.rounds.length == 20;
+        if (b.rounds.isNotEmpty) _parts.add(b);
+      });
+    } on Unreachable {
+      if (mounted) setState(() => _lost = true);
+    } on ShutOut {
+      if (mounted) Navigator.pop(context); // the shop's page says it
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    String? day;
+    return Scaffold(
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.arrow_back),
+                tooltip: 'Back',
+              ),
+            ),
+            Text('Earlier rounds', style: text.headlineMedium),
+            const Text('Orders and their photos are kept for 90 days.'),
+            for (final b in _parts)
+              for (final r in b.rounds) ...[
+                const SizedBox(height: Gap.l),
+                if (dayOf(r.finishedAt!) != day) ...[
+                  Text(day = dayOf(r.finishedAt!), style: text.titleMedium),
+                  const SizedBox(height: Gap.s),
+                ],
+                _RoundHead(r, b.stopsOf(r), b.shop.now),
+                const SizedBox(height: Gap.s),
+                for (final (i, o) in b.stopsOf(r).indexed)
+                  _OrderRow(o, door: i + 1, onTap: () => unawaited(widget.open(o, b))),
+              ],
+            const SizedBox(height: Gap.l),
+            if (_lost) ...[
+              const Text('No answer from the server.'),
+              const SizedBox(height: Gap.s),
+              WorkButton('Try again', _ask, quiet: true),
+            ] else if (_more)
+              _parts.isEmpty ? const Text('Looking') : WorkButton('Show older ones', _ask, quiet: true)
+            else if (_parts.isEmpty)
+              const Text('None yet. A round moves here when it is a day old.'),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -354,7 +473,7 @@ class _RoundHead extends StatelessWidget {
         const SizedBox(height: 6),
         Text(
           round.over
-              ? 'Back at ${clock(round.finishedAt!)}, $done delivered'
+              ? 'Last door at ${clock(round.finishedAt!)}, $done delivered'
               : !round.left
               ? '${plural(stops.length, 'door')}, not left yet'
               : quiet
@@ -405,7 +524,7 @@ class _OrderRow extends StatelessWidget {
                       Text(o.customer, style: face(16, 700, height: 1.25)),
                       Text(
                         o.returned != null && o.state == OrderState.shelf
-                            ? 'Came back: ${o.returned!.words.toLowerCase()}'
+                            ? 'Not delivered: ${o.returned!.words.toLowerCase()}'
                             : o.street,
                         style: face(14, 500, color: o.returned != null && !done ? Tone.red : Tone.quiet),
                       ),
@@ -467,7 +586,10 @@ class _OrderSheet extends StatelessWidget {
         const SizedBox(height: Gap.m),
         if (o.state == OrderState.shelf) ...[
           if (o.returned case final why?) ...[
-            Text('Came back: ${why.words.toLowerCase()}.', style: face(16, 600, color: Tone.red)),
+            Text(
+              'Not delivered: ${why.words.toLowerCase()}. If the van is still out, the parcel is in it.',
+              style: face(16, 600, color: Tone.red),
+            ),
             const SizedBox(height: Gap.m),
           ],
           if (board.drivers.isEmpty) const Text('Add a driver first, then hand it out.'),

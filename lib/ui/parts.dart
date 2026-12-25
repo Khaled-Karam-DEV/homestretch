@@ -75,10 +75,44 @@ class Credit extends StatelessWidget {
   const Credit(this.text, {super.key});
   final String text;
   @override
-  Widget build(BuildContext context) => Container(
-    color: Tone.paint.withValues(alpha: .86),
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-    child: Text(text, style: face(12, 500, height: 1.2), textScaler: TextScaler.noScaling),
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    child: Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: () => _about(context),
+        child: Container(
+          // Small to look at, large enough to tap.
+          constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+          alignment: Alignment.bottomLeft,
+          child: Container(
+            color: Tone.paint.withValues(alpha: .86),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: Text(text, style: face(12, 500, height: 1.2), textScaler: TextScaler.noScaling),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  static void _about(BuildContext context) => unawaited(
+    showSlab<void>(
+      context,
+      (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('The map', style: Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height: Gap.s),
+          const Text(
+            'It is drawn from the data of OpenStreetMap and its contributors, which anybody may use under the Open Database Licence.',
+          ),
+          const SizedBox(height: Gap.s),
+          SelectableText('openstreetmap.org/copyright', style: face(17, 700)),
+          const SizedBox(height: Gap.m),
+          WorkButton('Licences in this app', () async => showLicensePage(context: context), quiet: true),
+        ],
+      ),
+    ),
   );
 }
 

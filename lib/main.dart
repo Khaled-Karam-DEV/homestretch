@@ -9,7 +9,6 @@ import 'data/depot.dart';
 import 'data/phone.dart';
 import 'data/supabase_depot.dart';
 import 'map/town.dart';
-import 'ui/customer_view.dart';
 import 'ui/demo_page.dart';
 import 'ui/look.dart';
 import 'ui/real_pages.dart';
@@ -26,6 +25,11 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(() async* {
     yield LicenseEntryWithLineBreaks(['Overpass'], await rootBundle.loadString('assets/fonts/OFL.txt'));
+    yield const LicenseEntryWithLineBreaks(
+      ['The map'],
+      'Map data © OpenStreetMap contributors, under the Open Database Licence 1.0.\n\n'
+      'https://www.openstreetmap.org/copyright\n\nhttps://opendatacommons.org/licenses/odbl/1-0/',
+    );
   });
   final town = Town.parse(await rootBundle.loadString('assets/map/town.json'));
   Wire? wire;
@@ -46,17 +50,17 @@ Future<void> main() async {
       trouble = 'The shop’s server is not set up right, so only the demo works.';
     }
   }
-  runApp(Homestretch(town: town, wire: wire, trouble: trouble, role: role, link: tokenIn(Uri.base)));
+  runApp(Homestretch(town: town, wire: wire, trouble: trouble, role: role));
 }
 
-/// The order in a customer's link, such as `…/#/t/0123…`.
-String? tokenIn(Uri u) => RegExp(r'^/t/([0-9a-f]{32})$').firstMatch(u.fragment)?[1];
+/// The order in a customer's link: the page `/t/0123…`, behind the `#` in the address.
+String? tokenIn(String? page) => RegExp(r'^/t/([0-9a-f]{32})$').firstMatch(page ?? '')?[1];
 
 class Homestretch extends StatefulWidget {
-  const Homestretch({required this.town, this.wire, this.trouble, this.role, this.link, super.key});
+  const Homestretch({required this.town, this.wire, this.trouble, this.role, super.key});
   final Town town;
   final Wire? wire;
-  final String? trouble, role, link;
+  final String? trouble, role;
   @override
   State<Homestretch> createState() => _HomestretchState();
 }
@@ -66,12 +70,11 @@ class _HomestretchState extends State<Homestretch> {
   final _nav = GlobalKey<NavigatorState>();
   late String? _role = widget.role;
   int _entries = 0; // a new code starts the page anew
-  late final _customer = SupabaseCustomer(widget.wire!, widget.link!);
 
   @override
   void initState() {
     super.initState();
-    if (widget.wire != null && _role == null && widget.link == null) unawaited(_askRole());
+    if (widget.wire != null && _role == null) unawaited(_askRole());
   }
 
   /// An account is there, but this phone forgot whose it is.
@@ -100,15 +103,21 @@ class _HomestretchState extends State<Homestretch> {
 
   void _code() => _go(CodePage(wire: widget.wire!, onIn: _in));
 
-  Widget _home() {
+  /// The page for an address. The route keeps the address as its name, so the
+  /// browser keeps it too, and a reload finds the same order again. A new link
+  /// in the same tab comes through here as well.
+  Route<void> _open(RouteSettings to) {
+    final token = tokenIn(to.name), wire = widget.wire;
+    return MaterialPageRoute(
+      settings: to,
+      builder: (_) => token != null && wire != null
+          ? LinkPage(town: widget.town, paths: _paths, wire: wire, token: token)
+          : _home(link: token != null),
+    );
+  }
+
+  Widget _home({bool link = false}) {
     final wire = widget.wire, town = widget.town;
-    if (widget.link != null && wire != null) {
-      return Scaffold(
-        body: SafeArea(
-          child: CustomerView(town: town, paths: _paths, depot: _customer),
-        ),
-      );
-    }
     if (wire != null && _role == 'owner') {
       final page = _page.isNotEmpty ? _page : (kIsWeb ? Uri.base.removeFragment().toString() : '');
       return Scaffold(
@@ -129,9 +138,7 @@ class _HomestretchState extends State<Homestretch> {
     return StartPage(
       town: town,
       paths: _paths,
-      trouble: widget.link != null
-          ? 'This copy of the app is not connected to a shop, so the link can’t open.'
-          : widget.trouble,
+      trouble: link ? 'This copy of the app is not connected to a shop, so the link can’t open.' : widget.trouble,
       onDemo: () => _go(DemoPage(town: town, paths: _paths)),
       onShop: wire == null ? null : () => _go(OpenShopPage(town: town, paths: _paths, wire: wire, onIn: _in)),
       onCode: wire == null ? null : _code,
@@ -144,7 +151,8 @@ class _HomestretchState extends State<Homestretch> {
     debugShowCheckedModeBanner: false,
     theme: homestretchTheme,
     navigatorKey: _nav,
-    home: Builder(builder: (_) => _home()),
+    onGenerateRoute: _open,
+    onGenerateInitialRoutes: (page) => [_open(RouteSettings(name: page))],
     // Android would lay a grey band over the top of the page.
     builder: (context, page) => AnnotatedRegion(value: barOn(dark: false), child: page!),
   );

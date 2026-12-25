@@ -14,18 +14,27 @@ import 'keep.dart';
 /// An act leaves the phone only after a yes, or after a no with a name; a no
 /// stays on the screen, with its photo, until the driver puts it away.
 class Van extends ChangeNotifier {
-  Van(this._depot, this._keep, {this.now = DateTime.now, this.reportEvery = const Duration(seconds: 5)});
+  Van(
+    this._depot,
+    this._keep, {
+    this.now = DateTime.now,
+    this.reportEvery = const Duration(seconds: 5),
+    this.askEvery = const Duration(seconds: 20),
+  });
 
   final DriverDepot _depot;
   final Keep _keep;
   final DateTime Function() now;
   final Duration reportEvery;
 
+  /// News can get lost, or be blocked for good, so the shop is asked now and then too.
+  final Duration askEvery;
+
   Load? _shop; // what the shop said last, with the acts it has answered since
   final _line = <Kept>[];
   bool _signal = true, _ready = false, _closed = false;
   bool _known = false; // the shop has said who this phone is, since it was opened
-  Timer? _again, _late;
+  Timer? _again, _late, _clock;
   int _answers = 0, _tries = 0;
   StreamSubscription<void>? _news;
   DateTime? _reported;
@@ -66,6 +75,9 @@ class Van extends ChangeNotifier {
     _shop = await _keep.load();
     _line.addAll(await _keep.acts());
     _news = _depot.news.listen((_) => refresh());
+    _clock = Timer.periodic(askEvery, (_) {
+      if (_signal && !shutOut) unawaited(refresh());
+    });
     _ready = _shop != null;
     _tell();
     await refresh();
@@ -236,6 +248,7 @@ class Van extends ChangeNotifier {
     _closed = true;
     _again?.cancel();
     _late?.cancel();
+    _clock?.cancel();
     unawaited(_news?.cancel());
     super.dispose();
   }

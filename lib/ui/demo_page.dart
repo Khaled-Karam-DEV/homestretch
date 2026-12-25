@@ -192,9 +192,14 @@ class _PaneState extends State<_Pane> {
       child: ScaffoldMessenger(
         child: NavigatorPopHandler(
           enabled: widget.front,
-          onPopWithResult: (_) => _nav.currentState?.maybePop(),
+          // Android's Back reaches the hidden views too.
+          onPopWithResult: (_) {
+            if (widget.front) unawaited(_nav.currentState?.maybePop());
+          },
           child: Navigator(
             key: _nav,
+            // Or Tab would never come out of this view.
+            routeTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
             onGenerateRoute: (_) => MaterialPageRoute<void>(
               builder: (_) => Scaffold(
                 resizeToAvoidBottomInset: false,

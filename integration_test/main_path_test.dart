@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homestretch/main.dart' as app;
 import 'package:integration_test/integration_test.dart';
@@ -45,4 +47,36 @@ void main() {
     await t.scrollUntilVisible(find.text('€23.40 in cash'), 150, scrollable: find.byType(Scrollable).first);
     expect(find.text('€23.40 in cash'), findsOneWidget);
   });
+
+  // Only a browser hands the focus back to its own page at the end of a view.
+  testWidgets('Tab goes through the three views and comes out again', (t) async {
+    await app.main();
+    for (var i = 0; i < 40 && find.text('See a shop’s morning').evaluate().isEmpty; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    await t.tap(find.text('See a shop’s morning'));
+    for (var i = 0; i < 30; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    if (find.text('Shop').evaluate().isEmpty) fail('the demo did not open');
+    int? view() {
+      final at = FocusManager.instance.primaryFocus?.context;
+      for (var i = 0; i < 3 && at != null; i++) {
+        final pane = find.byKey(ValueKey(i)).evaluate().firstOrNull;
+        var inside = false;
+        at.visitAncestorElements((e) => !(inside = e == pane));
+        if (inside) return i;
+      }
+      return at == null ? null : -1;
+    }
+
+    final seen = <int?>[];
+    for (var i = 0; i < 90; i++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.tab);
+      await t.pump(const Duration(milliseconds: 20));
+      seen.add(view());
+    }
+    expect(seen, containsAll([0, 1, 2]), reason: '$seen');
+    expect(seen.skip(seen.lastIndexOf(2)), contains(-1), reason: 'back on the strip: $seen');
+  }, skip: !kIsWeb);
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:homestretch/domain/order.dart';
 import 'package:homestretch/main.dart';
@@ -109,7 +110,7 @@ void main() {
     await pass(t, 2);
     await t.tap(find.text('Shop'));
     await pass(t, 1);
-    expect(within(0, 'Came back: nobody home'), findsOneWidget);
+    expect(within(0, 'Not delivered: nobody home'), findsOneWidget);
     await leave(t);
   });
 
@@ -185,6 +186,49 @@ void main() {
     await leave(t);
   });
 
+  testWidgets('Back reaches the view in front, not the ones behind it', (t) async {
+    await show(t, demo());
+    await t.tap(find.text('Shop'));
+    await pass(t, 1);
+    await t.tap(find.text('Add an order'));
+    await pass(t, 1);
+    await t.enterText(find.widgetWithText(TextFormField, 'Customer'), 'Mary');
+    await t.pump();
+    await t.tap(find.text('Driver'));
+    await pass(t, 1);
+    await t.tap(find.text('Set off'));
+    await pass(t, 2);
+    await t.tap(find.text('It can’t be delivered'));
+    await pass(t, 1);
+    await t.binding.handlePopRoute();
+    await pass(t, 1);
+    expect(find.text('Why does it go back?'), findsNothing);
+    expect(find.text('Leave this order?', skipOffstage: false), findsNothing);
+    await leave(t);
+  });
+
+  testWidgets('Tab goes through all three views and out again', (t) async {
+    await show(t, demo(), size: const Size(1440, 900));
+    bool onStrip() {
+      final c = FocusManager.instance.primaryFocus?.context;
+      return c != null &&
+          c.findAncestorWidgetOfExactType<Navigator>() != null &&
+          c.findAncestorWidgetOfExactType<IndexedStack>() == null &&
+          c.findAncestorWidgetOfExactType<NavigatorPopHandler>() == null;
+    }
+
+    final seen = <bool>[];
+    for (var i = 0; i < 90; i++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.tab);
+      await t.pump();
+      seen.add(onStrip());
+    }
+    // On the strip, into the views, and on the strip once more.
+    expect(seen.indexOf(true), isNonNegative);
+    expect(seen.lastIndexOf(true), greaterThan(seen.indexOf(false, seen.indexOf(true))));
+    await leave(t);
+  });
+
   testWidgets('a button that is working takes no second tap', (t) async {
     var n = 0;
     await show(
@@ -223,8 +267,7 @@ void main() {
 
   test('a customer’s link is read, and nothing that only looks like one', () {
     const t = '0123456789abcdef0123456789abcdef';
-    expect(tokenIn(Uri.parse('https://x.test/app/#/t/$t')), t);
-    expect(tokenIn(Uri.parse('https://x.test/#/t/${t}0')), isNull);
-    expect(tokenIn(Uri.parse('https://x.test/')), isNull);
+    expect(tokenIn('/t/$t'), t);
+    expect([tokenIn('/t/${t}0'), tokenIn('/'), tokenIn(null)], everyElement(isNull));
   });
 }

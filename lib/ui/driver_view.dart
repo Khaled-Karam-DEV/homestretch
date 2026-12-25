@@ -295,9 +295,10 @@ class _DriverViewState extends State<DriverView> {
       inside = [
         Text(plural(l.orders.length, 'door'), style: text.headlineLarge),
         Text(cash == 0 ? 'Nothing to collect.' : '${euros(cash)} to collect on the way.', style: text.bodyLarge),
+        if (l.owed > 0) Text('${euros(l.owed)} from the last round to hand over at the shop.', style: face(17, 700)),
         const SizedBox(height: Gap.m),
         WorkButton('Set off', () async {
-          await _do(SetOff(r.id));
+          await _do(SetOff(r.id, at: widget.now()));
           if (mounted) setState(() => _street = null);
         }),
       ];

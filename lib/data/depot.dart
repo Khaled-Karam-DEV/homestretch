@@ -33,6 +33,10 @@ abstract interface class ShopDepot {
   Future<Refusal?> act(Act a);
   Future<Uint8List?> photo(String order);
 
+  /// Finished rounds that the board does not show any more, newest first, some at a time.
+  /// [before] is when the last one seen ended.
+  Future<Board> earlier([DateTime? before]);
+
   /// A code for a new driver, or the refusal. With [driver], a new phone for somebody who drives already.
   Future<(String?, Refusal?)> invite(String name, {String? driver});
 

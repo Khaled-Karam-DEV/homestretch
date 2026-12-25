@@ -22,9 +22,10 @@ class _Order {
 }
 
 class _Round {
-  _Round(this.id, this.driver);
+  _Round(this.id, this.driver, this.openedAt);
   final String id;
   final Driver driver;
+  final DateTime openedAt;
   DateTime? setOffAt, finishedAt;
   final takings = <String, int>{};
   final broughtBack = <_Order>[];
@@ -129,7 +130,7 @@ class Ledger {
       if (o.state == OrderState.loaded) return Refusal.alreadyOut;
       var r = _open(driver.id);
       if (r?.setOffAt != null) return Refusal.driverLeft;
-      if (r == null) _rounds.add(r = _Round(newId(random), driver));
+      if (r == null) _rounds.add(r = _Round(newId(random), driver, now()));
       final stops = _stops(r);
       if (stops.length >= 40) return Refusal.vanFull;
       o
@@ -196,9 +197,13 @@ class Ledger {
     final r = _open(who);
     if (r == null || r.id != a.round) return Refusal.notFound;
     if (r.setOffAt != null) return Refusal.alreadyDone;
-    r.setOffAt = now();
+    r.setOffAt = _between(r.openedAt, a.at ?? now(), now());
     return null;
   }
+
+  /// A phone's clock can be wrong.
+  static DateTime _between(DateTime first, DateTime t, DateTime last) =>
+      t.isAfter(last) ? last : (t.isBefore(first) ? first : t);
 
   Refusal? _atTheDoor(String who, String order, Refusal? Function(_Order, _Round) then) {
     final o = _orders[order];
@@ -216,7 +221,7 @@ class Ledger {
     final at = now();
     o
       ..proof = a
-      ..takenAt = a.takenAt.isAfter(at) ? at : (a.takenAt.isBefore(r.setOffAt!) ? r.setOffAt : a.takenAt)
+      ..takenAt = _between(r.setOffAt!, a.takenAt, at)
       ..state = OrderState.delivered
       ..doneAt = at;
     if (a.cash > 0) r.takings[a.order] = a.cash;
@@ -277,11 +282,13 @@ class Ledger {
   );
 
   Load load(String who) {
-    final r = _open(who) ?? _rounds.where((r) => r.driver.id == who).lastOrNull;
+    final last = _rounds.where((r) => r.driver.id == who && r.finishedAt != null).lastOrNull;
+    final r = _open(who) ?? last;
     return Load(
       me: who,
       shop: _shop,
       round: r == null ? null : _showRound(r),
+      owed: r?.setOffAt == null ? last?.takings.values.fold(0, (a, b) => a! + b) ?? 0 : 0,
       orders: r == null ? const [] : [for (final o in _stops(r)) _show(o)],
     );
   }

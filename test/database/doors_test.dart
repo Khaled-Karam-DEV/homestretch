@@ -1,6 +1,8 @@
 @Tags(['database'])
 library;
 
+import 'dart:convert';
+
 import 'package:homestretch/domain/act.dart';
 import 'package:homestretch/domain/order.dart';
 import 'package:homestretch/domain/refusal.dart';
@@ -178,6 +180,7 @@ void main() {
       expect(await open('authenticated'), [
         'act',
         'board',
+        'earlier',
         'first_code',
         'invite_driver',
         'my_round',
@@ -459,11 +462,248 @@ void main() {
       expect(await w.act(boss, LetGo(ife)), isNull);
       expect((await w.board()).shop.feed, isNot(feed));
     });
+    test('a code for a driver who was let go puts nobody out', () async {
+      final code = (await w.owner.ask("public.invite_driver('', @d::uuid)", {'d': ife}))['code']! as String;
+      expect(await w.act(boss, LetGo(ife)), isNull);
+      expect((await use(w.of(tomasz), code))['ok'], isNull);
+      expect((await w.of(tomasz).ask('public.whoami()'))['role'], 'driver');
+    });
+    test('two codes for one name, in whatever letters, make one driver', () async {
+      final a = (await w.owner.ask("public.invite_driver('Sol')"))['code']! as String;
+      final b = (await w.owner.ask("public.invite_driver('sol')"))['code']! as String;
+      expect((await use(await stranger(), a))['no'], 'bad_code');
+      expect((await use(await stranger(), b))['ok'], true);
+      expect((await w.board()).drivers, hasLength(3));
+    });
+    test('a phone that is being put out does not get the new first code', () async {
+      final owner = await stranger();
+      final code = await owner.openShop();
+      final db = await connect();
+      addTearDown(db.close);
+      final thief = [Phone(await connect(), owner.user), Phone(await connect(), owner.user)];
+      addTearDown(() => Future.wait([for (final p in thief) p.db.close()]));
+      final back = await stranger();
+      late Future<List<Json>> said;
+      await db.runTx((tx) async {
+        await tx.execute(
+          Sql.named(
+            'select 1 from public.shops where id = (select shop_id from public.people where user_id = @u::uuid) for update',
+          ),
+          parameters: {'u': owner.user},
+        );
+        final wait = [use(back, code)];
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        wait
+          ..add(thief[0].ask('public.first_code(false)'))
+          ..add(thief[1].ask("public.open_shop('A', 'B', 1, 1)"));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        said = Future.wait(wait);
+      });
+      final [owned, first, opened] = await said;
+      expect(owned['alone'], isTrue);
+      expect(first['no'], 'not_allowed');
+      if (opened['code'] case final String c) {
+        expect((await use(await stranger(), c))['alone'], isTrue, reason: 'a shop of its own');
+      }
+      expect((await back.ask('public.board()'))['no'], isNull);
+      expect((await use(await stranger(), code))['alone'], isTrue, reason: 'the paper is still the key');
+    });
+    test('only the first phone may ask for the first code by opening the shop again', () async {
+      final first = await stranger();
+      await first.openShop();
+      final code = (await first.ask('public.new_owner_code()'))['code'];
+      final second = await stranger();
+      expect((await second.ask('public.use_code(@c)', {'c': code}))['role'], 'owner');
+      expect((await second.ask("public.open_shop('A', 'B', 1, 1)"))['no'], 'already_in');
+    });
+    test('a driver’s code ends after two days, and an hour’s wait after an hour', () async {
+      final db = await connect();
+      addTearDown(db.close);
+      final code = (await w.owner.ask("public.invite_driver('Sol')"))['code']! as String;
+      Future<void> age(String time) => db.execute(
+        Sql.named(
+          "update public.invites set expires_at = now() + interval '2 days' - @t::text::interval where name = 'Sol'",
+        ),
+        parameters: {'t': time},
+      );
+      expect(
+        (await db.execute(
+          "select expires_at between now() + interval '47 hours' and now() + interval '48 hours' from public.invites where name = 'Sol' and used_at is null",
+        )).last[0],
+        isTrue,
+      );
+      await age('48 hours 1 minute');
+      final p = await stranger();
+      expect((await use(p, code))['no'], 'bad_code');
+      await age('47 hours');
+      for (var i = 0; i < 9; i++) {
+        await use(p, 'WRONGCODE2');
+      }
+      expect((await use(p, code))['no'], 'wait');
+      Future<void> tried(String ago) => db.execute(
+        Sql.named('update public.wrong_codes set at = now() - @t::text::interval where user_id = @u::uuid'),
+        parameters: {'t': ago, 'u': p.user},
+      );
+      await tried('59 minutes');
+      expect((await use(p, code))['no'], 'wait');
+      await tried('61 minutes');
+      expect((await use(p, code))['ok'], true);
+    });
     test('codes are not kept in the clear, and only the shop makes them', () async {
       expect((await w.of(ife).ask("public.invite_driver('X')"))['no'], 'not_allowed');
       expect((await w.of(ife).ask('public.new_owner_code()'))['no'], 'not_allowed');
       expect((await w.of(ife).ask('public.board()'))['no'], 'not_allowed');
     });
+  });
+
+  group('with time', () {
+    late Connection db;
+    setUp(() async {
+      db = await connect();
+      addTearDown(db.close);
+    });
+    Future<void> age(String order, String time) async {
+      for (final sql in [
+        'update public.orders set done_at = done_at - @t::text::interval where id = @o::uuid',
+        'update public.rounds set opened_at = opened_at - @t::text::interval, set_off_at = set_off_at - @t::text::interval, '
+            'finished_at = finished_at - @t::text::interval '
+            'where id = (select round_id from public.stops where order_id = @o::uuid)',
+      ]) {
+        await db.execute(Sql.named(sql), parameters: {'t': time, 'o': order});
+      }
+    }
+
+    Future<String> delivered(String driver, {int cash = 0}) async {
+      final o = await out(driver, cash: cash);
+      expect(await w.act(driver, aDelivery(o, cash: cash)), isNull);
+      return o;
+    }
+
+    Future<Board> earlier([DateTime? before]) async =>
+        Board.of(await w.owner.ask('public.earlier(@b::text::timestamptz)', {'b': before?.toUtc().toIso8601String()}));
+
+    test('a round leaves the board after 18 hours, and the shop still finds it, its cash and its photo', () async {
+      final o = await delivered(ife, cash: 900);
+      expect((await earlier()).rounds, isEmpty, reason: 'it is on the board');
+      await age(o, '19 hours');
+      expect((await w.board()).rounds, isEmpty);
+      final b = await earlier();
+      expect([b.rounds.single.takings, b.orders.single.id], [900, o]);
+      expect(await w.owner.run('select public.photo(@o::uuid)', {'o': o}), isNotNull);
+      expect((await w.of(ife).ask('public.earlier()'))['no'], 'not_allowed');
+      final other = await PostgresWorld.open();
+      addTearDown(other.close);
+      expect((await other.owner.ask('public.earlier()'))['rounds'], isEmpty);
+    });
+    test('earlier rounds come twenty at a time, and none is missed or shown twice', () async {
+      final all = <String>{};
+      for (var i = 0; i < 23; i++) {
+        final o = await delivered(ife);
+        await age(o, '${24 + i} hours');
+        all.add(o);
+      }
+      final a = await earlier(), b = await earlier(a.rounds.last.finishedAt);
+      expect([a.rounds.length, b.rounds.length], [20, 3]);
+      expect({
+        for (final o in [...a.orders, ...b.orders]) o.id,
+      }, all);
+    });
+    test('a link opens for 30 days after the end', () async {
+      final o = await delivered(ife);
+      final token = (await w.board()).orders.single.token!;
+      await age(o, '29 days 23 hours');
+      expect(await w.track(token), isNotNull);
+      expect(await w.trackPhoto(token), isNotNull);
+      await age(o, '2 hours');
+      expect(await w.track(token), isNull);
+      expect(await w.trackPhoto(token), isNull);
+    });
+    test('after 90 days name, door and photo are gone, of every shop, and open work stays', () async {
+      final old = await delivered(ife, cash: 500), young = await delivered(tomasz), open = await loaded(ife);
+      await age(old, '90 days 1 hour');
+      await age(young, '89 days');
+      final other = await PostgresWorld.open();
+      addTearDown(other.close);
+      await db.execute(
+        Sql.named("update public.people set seen_at = now() - interval '2 hours' where user_id = @u::uuid"),
+        parameters: {'u': other.owner.user},
+      );
+      await other.board();
+      Future<int> left(String table, String column, String o) async => (await db.execute(
+        Sql.named('select 1 from public.$table where $column = @o::uuid'),
+        parameters: {'o': o},
+      )).length;
+      for (final (t, c) in [('orders', 'id'), ('proofs', 'order_id'), ('stops', 'order_id'), ('takings', 'order_id')]) {
+        expect(await left(t, c, old), 0, reason: t);
+      }
+      expect([await left('proofs', 'order_id', young), await left('orders', 'id', open)], [1, 1]);
+      expect((await earlier()).rounds, hasLength(1));
+    });
+    test('a sign-in that is cleared out leaves the round, the proof and the driver', () async {
+      final done = await delivered(tomasz), o = await out(ife);
+      for (final d in [ife, tomasz]) {
+        await db.execute(Sql.named('delete from auth.users where id = @u::uuid'), parameters: {'u': w.of(d).user});
+      }
+      final b = await w.board();
+      expect(b.orders.firstWhere((x) => x.id == o).round, b.rounds.firstWhere((r) => !r.over).id);
+      expect(await w.owner.run('select public.photo(@o::uuid)', {'o': done}), isNotNull);
+      final code = (await w.owner.ask("public.invite_driver('', @d::uuid)", {'d': ife}))['code'];
+      final p = await stranger();
+      expect((await p.ask('public.use_code(@c)', {'c': code}))['ok'], true);
+      expect(answer(await p.act(aDelivery(o))), isNull);
+    });
+  });
+
+  test('an act id that somebody else used is not a yes', () async {
+    final a = await out(ife), b = await out(tomasz), id = newId();
+    expect(await w.act(ife, aDelivery(a, id: id)), isNull);
+    expect(await w.act(tomasz, aDelivery(b, id: id)), Refusal.badInput);
+    expect(await w.act(tomasz, aDelivery(a, id: id)), Refusal.badInput);
+  });
+
+  test('a shop holds five hundred open orders', () async {
+    final db = await connect();
+    addTearDown(db.close);
+    final a = anOrder();
+    await w.act(boss, a);
+    await db.execute(
+      Sql.named(
+        'insert into public.orders (id, shop_id, number, customer, street, items, lat, lng, added_at) '
+        "select gen_random_uuid(), shop_id, 1000 + i, 'x', 'x', 'x', lat, lng, now() - interval '3 days' "
+        'from public.orders, generate_series(1, 498) i where id = @o::uuid',
+      ),
+      parameters: {'o': a.order},
+    );
+    expect(await w.act(boss, anOrder()), isNull);
+    expect(await w.act(boss, anOrder()), Refusal.tooMany);
+  });
+
+  test('a place that arrives while the round ends does not leave a van behind', () async {
+    final o = await out(ife), db = await connect(), extra = await connect();
+    addTearDown(() => Future.wait([db.close(), extra.close()]));
+    final phone = w.of(ife), second = Phone(extra, phone.user);
+    late Future<Json> place;
+    await phone.db.runTx((tx) async {
+      await tx.execute(
+        Sql.named("select set_config('request.jwt.claims', @c, true)"),
+        parameters: {'c': '{"sub":"${phone.user}"}'},
+      );
+      final d = aDelivery(o);
+      await tx.execute(
+        Sql.named('select public.act(@i::uuid, @k, @b::jsonb)'),
+        parameters: {'i': d.id, 'k': d.kind, 'b': jsonEncode(d.body)},
+      );
+      place = second.ask('public.report_place(51.7::float8, -8.5::float8)');
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    });
+    expect((await place)['no'], 'not_started');
+    final vans = await db.execute(
+      Sql.named(
+        'select 1 from public.vans where round_id = (select round_id from public.stops where order_id = @o::uuid)',
+      ),
+      parameters: {'o': o},
+    );
+    expect(vans, isEmpty);
   });
 
   test('news says that something changed, and nothing else', () async {
