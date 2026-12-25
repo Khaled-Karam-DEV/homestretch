@@ -352,6 +352,9 @@ void main() {
       final lost = await p.openShop(), code = await p.openShop();
       expect((await use(await stranger(), lost))['no'], 'bad_code');
       expect((await p.ask('public.board()'))['code_kept'], isFalse);
+      final helper = await stranger(), forHelper = (await p.ask('public.new_owner_code()'))['code']! as String;
+      expect((await use(helper, forHelper))['role'], 'owner');
+      expect((await helper.ask('public.first_code()'))['no'], 'not_allowed', reason: 'it is not on paper yet');
       final shown = (await p.ask('public.first_code()'))['code']! as String;
       expect((await use(await stranger(), code))['no'], 'bad_code');
       Future<Json> paper(Phone x, String c) => x.ask('public.first_code(@c)', {'c': c});

@@ -85,6 +85,7 @@ The demo keeps its rules in Dart and the real side keeps them in SQL, so one lis
 - The map covers one town per file, and routes are worked out from OpenStreetMap streets. There is no live traffic.
 - The shop's first code is the key to the shop. Write it down: there is no e-mail to get it back. It puts every other phone out.
 - If Android closes the app while the camera is open, the photo has to be taken again. The app does not guess which door a found photo belongs to.
+- The time of a photo comes from the phone, because it may be taken without a signal. A clock that is wrong is put right when the photo is sent, but not if somebody changes the clock in between.
 - A customer's link opens the web version, also when the app is installed.
 - The APK is signed with a debug key, so it is for trying out and not for a store.
 - On a desktop computer the street moves at well over 60 frames a second. With the processor slowed four times, straightening the round ran at about 40.
