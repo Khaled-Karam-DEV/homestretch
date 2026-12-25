@@ -94,4 +94,6 @@ The demo keeps its rules in Dart and the real side keeps them in SQL, so one lis
 - On a desktop computer the street moves at well over 60 frames a second. With the processor slowed four times, straightening the round ran at about 40.
 - The real side was run on a local Supabase only. What is online is the demo: it has no server behind it, and forgets everything when the page is closed.
 
+The code is under the [MIT licence](LICENSE): use it as you like and keep the copyright line. The map file and the typeface keep their own licences.
+
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/). The typeface is [Overpass](assets/fonts/OFL.txt), under the SIL Open Font Licence.
