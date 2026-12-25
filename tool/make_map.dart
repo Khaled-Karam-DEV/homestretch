@@ -102,8 +102,9 @@ Future<String> _ask(List<double> box) async {
     request.write('data=${Uri.encodeQueryComponent(query)}');
     final answer = await request.close();
     final text = await answer.transform(utf8.decoder).join();
-    if (answer.statusCode != 200)
+    if (answer.statusCode != 200) {
       throw HttpException('Overpass answered ${answer.statusCode}. Wait a minute and try again.');
+    }
     return text;
   } finally {
     client.close();
