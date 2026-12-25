@@ -32,7 +32,18 @@ class Unroll {
   double get length => (line.length - 1) * step;
   double metresAt(int stop) => stops[stop] * step;
 
+  late final List<double> _ways; // direction of each step, close to [heading]
+
   void _sample() {
+    if (drive.path.isEmpty) {
+      // Nothing in the van: one point, so that everything below still holds.
+      line = const [Offset.zero];
+      heading = const [-pi / 2];
+      names = const [null];
+      stops = const [];
+      _ways = const [];
+      return;
+    }
     final path = drive.path, along = drive.along;
     Offset at(double s) {
       var lo = 0, hi = path.length - 1;
@@ -64,6 +75,10 @@ class Unroll {
       h.add(a);
     }
     heading = h;
+    _ways = [
+      for (var i = 0; i < line.length - 1; i++)
+        h[i] + _turn(atan2(line[i + 1].dy - line[i].dy, line[i + 1].dx - line[i].dx) - h[i]),
+    ];
     for (var i = 0; i < line.length; i++) {
       (_grid[_cell(line[i])] ??= []).add(i);
     }
@@ -157,26 +172,29 @@ class Unroll {
   /// is one straight street going up. It opens outwards from sample [anchor].
   Pose pose(double k, double anchor, {double spread = .6}) {
     final n = line.length, a = anchor.clamp(0, n - 1).toDouble(), i0 = a.floor();
-    final angle = List<double>.filled(n, 0), at = List<Offset>.filled(n, Offset.zero);
+    final angle = List<double>.filled(n, 0), done = List<double>.filled(n, 0), at = List<Offset>.filled(n, Offset.zero);
     final up = -pi / 2 + 2 * pi * ((heading[i0] + pi / 2) / (2 * pi)).roundToDouble();
     final longest = max(a, n - 1 - a);
     for (var i = 0; i < n; i++) {
       final late = longest == 0 ? 0.0 : (i - a).abs() / longest * spread;
       final t = ((k * (1 + spread)) - late).clamp(0.0, 1.0), e = t * t * (3 - 2 * t);
+      done[i] = e;
       angle[i] = heading[i] + (up - heading[i]) * e;
     }
     // On the map the samples are not exactly one step apart (the corners are
     // rounded), so each keeps its own length and that eases to a true step.
+    double way(int i) => _ways[i] + (up - _ways[i]) * (done[i] + done[i + 1]) / 2;
     double span(int i) => (line[i + 1] - line[i]).distance;
     final home = Offset.lerp(line[i0], line[min(i0 + 1, n - 1)], a - i0)!;
-    at[i0] = home - Offset(cos(angle[i0]), sin(angle[i0])) * ((a - i0) * step);
+    double long(int i) => span(i) + (step - span(i)) * k;
+    at[i0] = i0 == n - 1 ? home : home - Offset(cos(way(i0)), sin(way(i0))) * ((a - i0) * long(i0));
     for (var i = i0; i < n - 1; i++) {
-      final m = (angle[i] + angle[i + 1]) / 2;
-      at[i + 1] = at[i] + Offset(cos(m), sin(m)) * (span(i) + (step - span(i)) * k);
+      final m = way(i);
+      at[i + 1] = at[i] + Offset(cos(m), sin(m)) * long(i);
     }
     for (var i = i0; i > 0; i--) {
-      final m = (angle[i] + angle[i - 1]) / 2;
-      at[i - 1] = at[i] - Offset(cos(m), sin(m)) * (span(i - 1) + (step - span(i - 1)) * k);
+      final m = way(i - 1);
+      at[i - 1] = at[i] - Offset(cos(m), sin(m)) * long(i - 1);
     }
     return Pose(at, angle);
   }

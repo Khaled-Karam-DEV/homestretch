@@ -45,14 +45,41 @@ void main() {
     expect(against, greaterThan(with_));
   });
 
-  test('the order it finds is never longer than the order it was given', () {
+  test('the order it finds is as short as the best of all orders', () {
     final r = Random(9), home = const Offset(-324, -131), streets = kinsale.streets;
-    for (var round = 0; round < 12; round++) {
-      final places = [for (var i = 0; i < 8; i++) Offset(r.nextDouble() * 900 - 600, r.nextDouble() * 900 - 450)];
-      double seconds(List<int> o) => streets.seconds([home, for (final i in o) places[i], home]);
-      final order = streets.order(home, places);
-      expect([...order]..sort(), [0, 1, 2, 3, 4, 5, 6, 7]);
-      expect(seconds(order), lessThanOrEqualTo(seconds([0, 1, 2, 3, 4, 5, 6, 7]) + .001));
+    Iterable<List<int>> all(List<int> left) sync* {
+      if (left.isEmpty) yield const [];
+      for (final i in left) {
+        yield* all([...left]..remove(i)).map((o) => [i, ...o]);
+      }
     }
+
+    for (var round = 0; round < 8; round++) {
+      final places = [for (var i = 0; i < 5; i++) Offset(r.nextDouble() * 900 - 600, r.nextDouble() * 900 - 450)];
+      final t = streets.times([home, ...places]);
+      double seconds(List<int> o) {
+        final all = [0, for (final i in o) i + 1, 0];
+        return [for (var i = 1; i < all.length; i++) t[all[i - 1]][all[i]]].reduce((a, b) => a + b);
+      }
+
+      final best = all([0, 1, 2, 3, 4]).map(seconds).reduce(min);
+      expect(seconds(streets.order(home, places)), closeTo(best, best * .02));
+    }
+  });
+
+  test('no road is drawn as a field', () {
+    // 14 tracks and some cycleways were green before.
+    expect(kinsale.roads.where((r) => r.kind == -2), isNotEmpty);
+    for (final g in kinsale.green) {
+      expect((g.first - g.last).distance, lessThan(.2), reason: 'a field is a closed shape');
+    }
+  });
+
+  test('driving along one street keeps its name through every corner', () {
+    final cork = kinsale.roads
+        .where((r) => r.name == 'Pier Road' && r.oneWay == 0)
+        .reduce((a, b) => a.length > b.length ? a : b);
+    final d = kinsale.streets.drive([cork.points.first, cork.points.last]);
+    expect(d.names.toSet(), {'Pier Road'});
   });
 }
