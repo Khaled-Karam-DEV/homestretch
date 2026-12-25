@@ -176,6 +176,11 @@ class Unroll {
     final n = line.length, a = anchor.clamp(0, n - 1).toDouble(), i0 = a.floor();
     final angle = List<double>.filled(n, 0), done = List<double>.filled(n, 0), at = List<Offset>.filled(n, Offset.zero);
     final up = -pi / 2 + 2 * pi * ((heading[i0] + pi / 2) / (2 * pi)).roundToDouble();
+    if (k >= 1) {
+      // Straight: no corner to work out.
+      final home = Offset.lerp(line[i0], line[min(i0 + 1, n - 1)], a - i0)!;
+      return Pose([for (var i = 0; i < n; i++) Offset(home.dx, home.dy - (i - a) * step)], List<double>.filled(n, up));
+    }
     final longest = max(a, n - 1 - a);
     for (var i = 0; i < n; i++) {
       final late = longest == 0 ? 0.0 : (i - a).abs() / longest * spread;

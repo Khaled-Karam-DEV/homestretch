@@ -14,6 +14,7 @@ import '../map/town.dart';
 import '../map/unroll.dart';
 import 'parts.dart';
 import 'street_painter.dart';
+import 'town_shot.dart';
 
 /// The road of one round: shop, doors, shop.
 class Way {
@@ -113,6 +114,7 @@ class StreetViewState extends State<StreetView> with SingleTickerProviderStateMi
   Duration _last = Duration.zero;
   double _van = 0, _straight = 0, _note = 0, _look = 0, _lookLeft = 0;
   int _next = -1;
+  final _shot = TownShot();
   final _photos = <String, ui.Image>{};
   final _fills = <String, double>{};
   bool _calm = false;
@@ -147,6 +149,7 @@ class StreetViewState extends State<StreetView> with SingleTickerProviderStateMi
     if (_next != before && before >= 0) {
       _note = 0;
       _look = 0;
+      _mix();
     }
     _show();
     _see();
@@ -166,6 +169,24 @@ class StreetViewState extends State<StreetView> with SingleTickerProviderStateMi
     _see();
     _van = _follow.metres;
     _look = 0;
+    _mix();
+  }
+
+  Timer? _warm;
+
+  /// The paint of the next doors is mixed while nothing moves.
+  void _mix() {
+    _warm?.cancel();
+    _warm = Timer.periodic(const Duration(milliseconds: 90), (t) {
+      final next = max(0, _next);
+      for (final (n, d) in _way.doors(widget.load.orders, const {}, (_) => 0).indexed.skip(next).take(3)) {
+        if (StreetPainter.warm('${d.number}', next: n == next)) return;
+        for (final w in d.words) {
+          if (StreetPainter.warm(w)) return;
+        }
+      }
+      t.cancel();
+    });
   }
 
   void _seen() {
@@ -298,6 +319,9 @@ class StreetViewState extends State<StreetView> with SingleTickerProviderStateMi
             van: _van,
             eye: _van + _look,
             straight: _straight,
+            shot: _shot,
+            leaving: widget.straight,
+            pixels: MediaQuery.devicePixelRatioOf(context),
             padding: widget.padding,
             paint3: left || widget.straight ? _note : 0,
           ),
@@ -310,6 +334,8 @@ class StreetViewState extends State<StreetView> with SingleTickerProviderStateMi
   void dispose() {
     widget.fix.removeListener(_seen);
     _ticker.dispose();
+    _warm?.cancel();
+    _shot.dispose();
     for (final i in _photos.values) {
       i.dispose();
     }

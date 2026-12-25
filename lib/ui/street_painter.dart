@@ -8,6 +8,7 @@ import '../map/signs.dart';
 import '../map/town.dart';
 import '../map/unroll.dart';
 import 'look.dart';
+import 'town_shot.dart';
 
 /// A door on the round, as the street shows it.
 class Door {
@@ -72,7 +73,12 @@ class Lens {
 /// The town's flat shapes, made once.
 class TownPaths {
   TownPaths(Town t)
-    : land = _all(t.land),
+    : half = t.half,
+      named = [
+        for (final r in t.roads)
+          if (r.name != null && r.kind >= -1) r,
+      ]..sort((a, b) => b.kind - a.kind),
+      land = _all(t.land),
       green = _all(t.green),
       piers = _lines(t.piers),
       houses = _all(t.buildings),
@@ -83,6 +89,8 @@ class TownPaths {
               if (r.kind == k) r.points,
           ]),
       ];
+  final Offset half;
+  final List<Road> named; // the wide ones first
   final Path land, green, piers, houses;
   final List<Path> roads;
   static Path _all(List<List<Offset>> s) => Path()..addAll(s, true);
@@ -98,12 +106,12 @@ extension on Path {
 }
 
 /// The land, the fields, the houses and the roads, in metres.
-void drawTown(Canvas c, TownPaths town, double zoom, [double a = 1]) {
-  Paint fill(Color t) => Paint()..color = t.withValues(alpha: a);
+void drawTown(Canvas c, TownPaths town, double zoom) {
+  Paint fill(Color t) => Paint()..color = t;
   c.drawPath(town.land, Paint()..color = Tone.paving);
   c.drawPath(town.green, fill(Tone.field));
   Paint line(Color t, double w) => Paint()
-    ..color = t.withValues(alpha: a)
+    ..color = t
     ..style = PaintingStyle.stroke
     ..strokeCap = StrokeCap.round
     ..strokeJoin = StrokeJoin.round
@@ -141,6 +149,9 @@ class StreetPainter extends CustomPainter {
     required this.padding,
     this.paint3 = 1,
     this.showVan = true,
+    this.shot,
+    this.pixels = 1,
+    this.leaving = false,
   }) : eye = eye ?? van;
 
   final TownPaths town;
@@ -153,6 +164,9 @@ class StreetPainter extends CustomPainter {
   final double paint3; // how much of the next note is laid
   final EdgeInsets padding; // what the words above and below cover
   final bool showVan;
+  final TownShot? shot; // the town around the round, before it is a street
+  final bool leaving; // the map is about to go
+  final double pixels; // real ones in one of the screen's
 
   static const half = 5.6, kerb = 1.1;
 
@@ -176,15 +190,37 @@ class StreetPainter extends CustomPainter {
     canvas.drawRect(Offset.zero & size, Paint()..color = Color.lerp(Tone.sea, Tone.paving, 1 - fade)!);
     canvas.save();
     canvas.transform(lens.ground);
-    if (fade > 0) drawTown(canvas, town, lens.zoom, fade);
+    if (fade > 0) {
+      // No tilt yet, so the view is a plain rectangle of the town.
+      final view = Rect.fromCenter(
+        center: lens.centre + (size.center(Offset.zero) - lens.at) / lens.zoom,
+        width: size.width / lens.zoom,
+        height: size.height / lens.zoom,
+      );
+      shot?.draw(
+        canvas,
+        town,
+        view,
+        lens.zoom * pixels,
+        fade: fade,
+        still: straight == 0,
+        keep: leaving || straight > 0,
+      );
+    }
     if (drop > 0) _slabs(canvas, lens, here, drop);
     final wide = ui.lerpDouble(max(2.2, 3.4 / lens.zoom), half, drop)!;
     final from = drop < 1 ? 0 : max(0, i0 - (lens.behind / Unroll.step).ceil());
     final to = drop < 1 ? pose.at.length - 1 : min(pose.at.length - 1, i0 + (lens.reach / Unroll.step).ceil() + 8);
-    _lanes(canvas, pose, wide, from, to, k);
-    _road(canvas, pose, wide, from, to, drop, lens);
+    if (drop > 0) {
+      final ahead = i0 + (lens.reach / Unroll.step).ceil() + 8, back = i0 - (lens.behind / Unroll.step).ceil();
+      _lanes(canvas, pose, wide, max<int>(from, back), min<int>(to, ahead), drop);
+    }
+    _road(canvas, pose, wide, from, to, drop, lens, here.dy);
     if (drop > .3) {
-      _paint(canvas, pose, i0, from, to, drop);
+      // Words beyond the haze cannot be read, and making them ready takes time.
+      final ahead = i0 + min<int>(80, (lens.reach / Unroll.step).ceil() + 8),
+          back = i0 - (lens.behind / Unroll.step).ceil();
+      _paint(canvas, pose, i0, max<int>(from, back), min<int>(to, ahead), drop);
     }
     canvas.restore();
     if (drop < 1) _numbers(canvas, lens, pose, 1 - drop);
@@ -236,19 +272,23 @@ class StreetPainter extends CustomPainter {
       ..color = Tone.kerb.withValues(alpha: .38 * a)
       ..strokeWidth = .07;
     final top = here.dy - min(150, lens.reach), low = here.dy + min(60.0, lens.behind);
+    final lines = <double>[];
     for (var y = (top / 2.4).floor() * 2.4; y < low; y += 2.4) {
-      c.drawLine(Offset(here.dx - 60, y), Offset(here.dx + 60, y), p);
+      lines.addAll([here.dx - 60, y, here.dx + 60, y]);
     }
     for (var x = -25; x <= 25; x++) {
-      c.drawLine(Offset(here.dx + x * 2.4, top), Offset(here.dx + x * 2.4, low), p);
+      lines.addAll([here.dx + x * 2.4, top, here.dx + x * 2.4, low]);
     }
+    c.drawRawPoints(ui.PointMode.lines, Float32List.fromList(lines), p);
   }
 
-  static Path _along(Pose pose, int from, int to) {
+  /// The road through every [stride]th sample: closer than a few pixels they only cost time.
+  static Path _along(Pose pose, int from, int to, int stride) {
     final p = Path()..moveTo(pose.at[from].dx, pose.at[from].dy);
-    for (var i = from + 1; i <= to; i++) {
+    for (var i = from + stride; i < to; i += stride) {
       p.lineTo(pose.at[i].dx, pose.at[i].dy);
     }
+    p.lineTo(pose.at[to].dx, pose.at[to].dy);
     return p;
   }
 
@@ -275,8 +315,12 @@ class StreetPainter extends CustomPainter {
     }
   }
 
-  void _road(Canvas c, Pose pose, double wide, int from, int to, double drop, Lens lens) {
-    final path = _along(pose, from, to);
+  void _road(Canvas c, Pose pose, double wide, int from, int to, double drop, Lens lens, double level) {
+    final path = drop == 1
+        ? (Path()
+            ..moveTo(pose.at[from].dx, pose.at[from].dy)
+            ..lineTo(pose.at[to].dx, pose.at[to].dy))
+        : _along(pose, from, to, max(1, (1.2 / lens.zoom).round()));
     c.drawPath(
       path,
       _stroke(
@@ -290,20 +334,30 @@ class StreetPainter extends CustomPainter {
     final a = (drop - .3) / .7, line = Paint()..color = Tone.yellow.withValues(alpha: a);
     final x = pose.at[from].dx, top = pose.at[to].dy, h = pose.at[from].dy - top;
     // Wear and grain, the same at every place of the road.
-    final grain = Path(), patch = Path();
-    for (var y = (top / 3).floor(); y < (top + h) / 3; y++) {
-      final r = Random(y);
+    final grain = <double>[], ahead = min(230.0, lens.reach), back = min(60.0, lens.behind);
+    final wear = Paint()..color = Tone.tarmacDark.withValues(alpha: .55 * a);
+    for (var cell = ((eye - back) / 3).floor(); cell < (eye + ahead) / 3; cell++) {
+      final r = Random(cell), y = level - (cell * 3 - eye);
+      if (y < top || y > top + h) continue;
       for (var n = 0; n < 9; n++) {
-        grain.addRect(Rect.fromLTWH(x - half + r.nextDouble() * 2 * half, (y + r.nextDouble()) * 3, .09, .2));
+        grain
+          ..add(x - half + r.nextDouble() * 2 * half)
+          ..add(y - r.nextDouble() * 3);
       }
       if (r.nextInt(17) == 0) {
-        patch.addRect(
-          Rect.fromLTWH(x - half + 1 + r.nextDouble() * 5, y * 3, 2 + r.nextDouble() * 3, 4 + r.nextDouble() * 6),
+        c.drawRect(
+          Rect.fromLTWH(x - half + 1 + r.nextDouble() * 5, y, 2 + r.nextDouble() * 3, 4 + r.nextDouble() * 6),
+          wear,
         );
       }
     }
-    c.drawPath(patch, Paint()..color = Tone.tarmacDark.withValues(alpha: .55 * a));
-    c.drawPath(grain, Paint()..color = const Color(0xFF6A6D72).withValues(alpha: .8 * a));
+    c.drawRawPoints(
+      ui.PointMode.points,
+      Float32List.fromList(grain),
+      Paint()
+        ..color = const Color(0xFF6A6D72).withValues(alpha: .8 * a)
+        ..strokeWidth = .13,
+    );
     for (final at in [-half + .45, -half + .95]) {
       c.drawRect(Rect.fromLTWH(x + at, top, .22, h), line);
     }
@@ -434,6 +488,13 @@ class StreetPainter extends CustomPainter {
   });
   static const _size = 180.0;
 
+  /// Makes a word ready before it is needed. False when it already was.
+  static bool warm(String word, {bool next = false}) {
+    final color = next ? Tone.yellow : Tone.paint, had = _letters.length;
+    _picture(word, color);
+    return _letters.length != had;
+  }
+
   /// Letters as long as real road letters, so they read from a low seat.
   void _word(Canvas c, String word, Rect box, double a, double part, {Color color = Tone.paint}) {
     if (part <= 0 || a <= 0) return;
@@ -487,6 +548,8 @@ class StreetPainter extends CustomPainter {
     c.drawPath(p..close(), Paint()..color = Tone.paint.withValues(alpha: a));
   }
 
+  static final _digits = <(int, bool, int), TextPainter>{};
+
   void _numbers(Canvas c, Lens lens, Pose pose, double a) {
     final next = doors.indexWhere((d) => !d.done && !d.skipped);
     for (final (n, d) in doors.indexed.toList().reversed) {
@@ -504,25 +567,27 @@ class StreetPainter extends CustomPainter {
                       : Tone.paint)
                   .withValues(alpha: a),
       );
-      final t = TextPainter(
+      final fine = (a * 8).ceil();
+      final t = _digits[(d.number, d.done, fine)] ??= TextPainter(
         text: TextSpan(
           text: '${d.number}',
-          style: face(16, 800, height: 1, color: (d.done ? Tone.paint : Tone.ink).withValues(alpha: a)),
+          style: face(16, 800, height: 1, color: (d.done ? Tone.paint : Tone.ink).withValues(alpha: fine / 8)),
         ),
         textDirection: TextDirection.ltr,
         textScaler: TextScaler.noScaling,
       )..layout();
       t.paint(c, o - Offset(t.width / 2, t.height / 2 - 1));
-      t.dispose();
     }
   }
 
   void _houses(Canvas c, Lens lens, Pose pose, int from, int to, double k, double drop, Size size) {
     final a = _part(straight, .5, .72);
     if (a == 0) return;
-    final seen = <(double, Beside, List<Offset>)>[];
+    // Houses stand up to some 60 metres from the road.
+    final about = (Offset.zero & size).inflate(60 * lens.zoom + 80), seen = <(double, Beside, List<Offset>)>[];
     for (final h in unroll.houses) {
       if (h.at < from || h.at > to) continue;
+      if (!about.contains(lens(pose.at[h.at]))) continue;
       var middle = 0.0;
       for (final p in h.shape) {
         middle += p.dy;
@@ -553,6 +618,11 @@ class StreetPainter extends CustomPainter {
 
       final door = marked[h.source];
       if (z > .2) {
+        var turn = 0.0; // which way round its corners go
+        for (var i = 0; i < flat.length; i++) {
+          final p = flat[i], q = flat[(i + 1) % flat.length];
+          turn += p.dx * q.dy - q.dx * p.dy;
+        }
         final walls = [for (var i = 0; i < flat.length; i++) i]
           ..sort(
             (i, j) =>
@@ -560,6 +630,9 @@ class StreetPainter extends CustomPainter {
           );
         for (final i in walls) {
           final j = (i + 1) % flat.length;
+          // Only the walls that look this way.
+          final (l, r, u) = (low[i], low[j], high[j]);
+          if (((r - l).dx * (u - l).dy - (r - l).dy * (u - l).dx) * turn >= 0) continue;
           final wall = Path()..addPolygon([low[i], low[j], high[j], high[i]], true);
           final along = flat[j] - flat[i], light = along.distance == 0 ? 0.0 : (along.dy.abs() / along.distance);
           final (dark, bright) = door == null

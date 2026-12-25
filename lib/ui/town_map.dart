@@ -8,6 +8,7 @@ import '../map/town.dart';
 import 'look.dart';
 import 'parts.dart';
 import 'street_painter.dart';
+import 'town_shot.dart';
 
 enum PinKind { shop, next, waiting, done, mine, picked }
 
@@ -94,9 +95,11 @@ class _TownMapState extends State<TownMap> with SingleTickerProviderStateMixin {
   @override
   void dispose() {
     _ticker.dispose();
+    _shot.dispose();
     super.dispose();
   }
 
+  final _shot = TownShot();
   Offset? _centre;
   double _zoom = 0;
   double _from = 1;
@@ -170,7 +173,18 @@ class _TownMapState extends State<TownMap> with SingleTickerProviderStateMixin {
           },
           onScaleUpdate: (d) => _to(_from * d.scale, _hold, d.localFocalPoint),
           onTapUp: widget.onPick == null ? null : (d) => widget.onPick!(_metres(d.localPosition)),
-          child: CustomPaint(size: Size.infinite, painter: _TownPainter(widget, _vans, _centre!, _zoom)),
+          child: CustomPaint(
+            size: Size.infinite,
+            painter: _TownPainter(
+              widget,
+              _vans,
+              _centre!,
+              _zoom,
+              _shot,
+              MediaQuery.devicePixelRatioOf(context),
+              still: _goal == null,
+            ),
+          ),
         ),
       );
     },
@@ -178,7 +192,10 @@ class _TownMapState extends State<TownMap> with SingleTickerProviderStateMixin {
 }
 
 class _TownPainter extends CustomPainter {
-  _TownPainter(this.map, this.vans, this.centre, this.zoom);
+  _TownPainter(this.map, this.vans, this.centre, this.zoom, this.shot, this.pixels, {required this.still});
+  final TownShot shot;
+  final double pixels;
+  final bool still;
   final TownMap map;
   final List<MapVan> vans;
   final Offset centre;
@@ -200,10 +217,8 @@ class _TownPainter extends CustomPainter {
     c.translate(size.width / 2, size.height / 2);
     c.scale(zoom);
     c.translate(-centre.dx, -centre.dy);
-    // The sea ends where the map does.
-    final h = map.town.half;
-    c.drawRect(Rect.fromLTRB(-h.dx, -h.dy, h.dx, h.dy), Paint()..color = Tone.sea);
-    drawTown(c, map.paths, zoom);
+    final view = Rect.fromCenter(center: centre, width: size.width / zoom, height: size.height / zoom);
+    shot.draw(c, map.paths, view, zoom * pixels, still: still);
     for (final r in map.routes) {
       final p = Path()..addPolygon(r, false);
       c.drawPath(p, _line(Tone.paint, 9 / zoom));
@@ -276,11 +291,7 @@ class _TownPainter extends CustomPainter {
     if (zoom < .55) return;
     final taken = <Rect>[for (final p in map.pins) Rect.fromCenter(center: at(p.at), width: 60, height: 44)],
         done = <String, Offset>{};
-    final roads = [
-      for (final r in map.town.roads)
-        if (r.name != null && r.kind >= -1) r,
-    ]..sort((a, b) => b.kind - a.kind);
-    for (final r in roads) {
+    for (final r in map.paths.named) {
       final i = r.points.length ~/ 2,
           a = at(r.points[max(0, i - 1)]),
           b = at(r.points[min(i, r.points.length - 1)]),
