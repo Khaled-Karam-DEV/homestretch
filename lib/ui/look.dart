@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// Every colour. The app is a street: paving round a road, and paint on it.
 abstract final class Tone {
@@ -31,6 +32,10 @@ TextStyle face(double size, int weight, {Color color = Tone.ink, double height =
   fontWeight: FontWeight.values[weight ~/ 100 - 1],
   fontVariations: [FontVariation('wght', weight.toDouble())],
 );
+
+/// The phone's own clock and battery: no band behind them, and in a colour that can be read.
+SystemUiOverlayStyle barOn({required bool dark}) => (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+    .copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: Colors.transparent);
 
 /// Who uses the keyboard sees where they are: a thick edge, on every button.
 WidgetStateProperty<BorderSide?> focusRing(Color color, {BorderSide? otherwise}) => WidgetStateProperty.resolveWith(

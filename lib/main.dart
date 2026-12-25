@@ -145,5 +145,7 @@ class _HomestretchState extends State<Homestretch> {
     theme: homestretchTheme,
     navigatorKey: _nav,
     home: Builder(builder: (_) => _home()),
+    // Android would lay a grey band over the top of the page.
+    builder: (context, page) => AnnotatedRegion(value: barOn(dark: false), child: page!),
   );
 }

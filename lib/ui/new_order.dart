@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -80,6 +82,28 @@ class _NewOrderState extends State<NewOrder> {
       cash: centsOf(_cash.text)!,
     );
     if (await widget.send(a) && mounted) Navigator.pop(context, a);
+  }
+
+  late final _typing = Listenable.merge([_who, _items, _note, _cash]);
+  bool get _empty => [_who, _items, _note, _cash].every((c) => c.text.trim().isEmpty);
+
+  Future<void> _leave() async {
+    final go = await showSlab<bool>(
+      context,
+      (context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Leave this order?', style: Theme.of(context).textTheme.headlineMedium),
+          const SizedBox(height: Gap.s),
+          const Text('It is not on the shelf yet. What you wrote will be gone.'),
+          const SizedBox(height: Gap.m),
+          WorkButton('Keep writing', () async => Navigator.pop(context, false)),
+          const SizedBox(height: Gap.s),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Leave it')),
+        ],
+      ),
+    );
+    if ((go ?? false) && mounted) Navigator.pop(context);
   }
 
   @override
@@ -177,53 +201,63 @@ class _NewOrderState extends State<NewOrder> {
         ],
       ),
     );
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 4, 16, 4),
-              child: Row(
-                children: [
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.arrow_back),
-                    tooltip: 'Back',
-                  ),
-                  Expanded(child: Text('New order', style: text.headlineMedium)),
-                ],
+    return ListenableBuilder(
+      listenable: _typing,
+      builder: (context, page) => PopScope(
+        canPop: _empty,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) unawaited(_leave());
+        },
+        child: page!,
+      ),
+      child: Scaffold(
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 4, 16, 4),
+                child: Row(
+                  children: [
+                    IconButton(
+                      onPressed: () => Navigator.maybePop(context),
+                      icon: const Icon(Icons.arrow_back),
+                      tooltip: 'Back',
+                    ),
+                    Expanded(child: Text('New order', style: text.headlineMedium)),
+                  ],
+                ),
               ),
-            ),
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, box) => box.maxWidth >= 720
-                    ? Row(
-                        children: [
-                          Expanded(child: map),
-                          SizedBox(
-                            width: 360,
-                            child: SingleChildScrollView(padding: _pad, child: form),
-                          ),
-                        ],
-                      )
-                    : Column(
-                        children: [
-                          // The keyboard needs the room more than the map does.
-                          SizedBox(
-                            height: MediaQuery.viewInsetsOf(context).bottom > 0
-                                ? 0
-                                : (box.maxHeight * .42).clamp(150, 420),
-                            child: map,
-                          ),
-                          Expanded(
-                            child: SingleChildScrollView(padding: _pad, child: form),
-                          ),
-                        ],
-                      ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) => box.maxWidth >= 720
+                      ? Row(
+                          children: [
+                            Expanded(child: map),
+                            SizedBox(
+                              width: 360,
+                              child: SingleChildScrollView(padding: _pad, child: form),
+                            ),
+                          ],
+                        )
+                      : Column(
+                          children: [
+                            // The keyboard needs the room more than the map does.
+                            SizedBox(
+                              height: MediaQuery.viewInsetsOf(context).bottom > 0
+                                  ? 0
+                                  : (box.maxHeight * .42).clamp(150, 420),
+                              child: map,
+                            ),
+                            Expanded(
+                              child: SingleChildScrollView(padding: _pad, child: form),
+                            ),
+                          ],
+                        ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

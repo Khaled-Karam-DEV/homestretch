@@ -160,6 +160,31 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('Back does not throw a half-written order away without a question', (t) async {
+    await show(t, demo());
+    await t.tap(find.text('Shop'));
+    await pass(t, 1);
+    Future<void> press(Finder f) async {
+      await t.tap(f);
+      await pass(t, 1);
+    }
+
+    await press(find.text('Add an order'));
+    await press(find.byTooltip('Back').last);
+    expect(find.text('New order'), findsNothing, reason: 'nothing was written, so nothing is asked');
+
+    await press(find.text('Add an order'));
+    await t.enterText(find.widgetWithText(TextFormField, 'Customer'), 'Mary');
+    await t.pump();
+    await press(find.byTooltip('Back').last);
+    await press(find.text('Keep writing'));
+    expect(find.text('Mary'), findsOneWidget);
+    await press(find.byTooltip('Back').last);
+    await press(find.text('Leave it'));
+    expect(find.text('New order'), findsNothing);
+    await leave(t);
+  });
+
   testWidgets('a button that is working takes no second tap', (t) async {
     var n = 0;
     await show(
