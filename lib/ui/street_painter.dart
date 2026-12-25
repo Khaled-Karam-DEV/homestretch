@@ -514,38 +514,59 @@ class StreetPainter extends CustomPainter {
     );
   }
 
+  /// Also a picture: slanted shapes with a corner cut in come out in stripes on some of them.
+  static ui.Image _arrowPicture({required bool right, required bool back}) =>
+      _letters.putIfAbsent('arrow $right $back', () {
+        const scale = 24.0;
+        final d = right ? 1.0 : -1.0;
+        final p = Path()
+          ..addPolygon([
+            for (final (x, y)
+                in back
+                    ? const [
+                        (-.45, 4.0),
+                        (-.45, -3.6),
+                        (2.35, -3.6),
+                        (2.35, .4),
+                        (3.3, .4),
+                        (1.9, 3.6),
+                        (.5, .4),
+                        (1.45, .4),
+                        (1.45, -2.0),
+                        (.45, -2.0),
+                        (.45, 4.0),
+                      ]
+                    : const [
+                        (-.45, 4.0),
+                        (-.45, -2.6),
+                        (1.6, -2.6),
+                        (1.6, -4.6),
+                        (3.6, -1.6),
+                        (1.6, 1.4),
+                        (1.6, -.8),
+                        (.45, -.8),
+                        (.45, 4.0),
+                      ])
+              Offset((x * d + 4) * scale, (y + 5) * scale),
+          ], true);
+        final rec = ui.PictureRecorder();
+        Canvas(rec).drawPath(p, Paint()..color = Tone.paint);
+        final done = rec.endRecording();
+        final image = done.toImageSync((8 * scale).round(), (10 * scale).round());
+        done.dispose();
+        return image;
+      });
+
   void _arrow(Canvas c, Offset o, Turn t, double a) {
-    final d = t.right ? 1.0 : -1.0;
-    final p = Path();
-    void to(double x, double y) => p.lineTo(o.dx + x, o.dy + y);
-    p.moveTo(o.dx - .45 * d, o.dy + 4);
-    for (final (x, y)
-        in t.back
-            ? const [
-                (-.45, -3.6),
-                (2.35, -3.6),
-                (2.35, .4),
-                (3.3, .4),
-                (1.9, 3.6),
-                (.5, .4),
-                (1.45, .4),
-                (1.45, -2.0),
-                (.45, -2.0),
-                (.45, 4.0),
-              ]
-            : const [
-                (-.45, -2.6),
-                (1.6, -2.6),
-                (1.6, -4.6),
-                (3.6, -1.6),
-                (1.6, 1.4),
-                (1.6, -.8),
-                (.45, -.8),
-                (.45, 4.0),
-              ]) {
-      to(x * d, y);
-    }
-    c.drawPath(p..close(), Paint()..color = Tone.paint.withValues(alpha: a));
+    final p = _arrowPicture(right: t.right, back: t.back);
+    c.drawImageRect(
+      p,
+      Offset.zero & Size(p.width.toDouble(), p.height.toDouble()),
+      o - const Offset(4, 5) & const Size(8, 10),
+      Paint()
+        ..filterQuality = FilterQuality.medium
+        ..color = Color.fromRGBO(0, 0, 0, a),
+    );
   }
 
   static final _digits = <(int, bool, int), TextPainter>{};

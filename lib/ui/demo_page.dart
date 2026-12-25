@@ -224,6 +224,7 @@ class _Strip extends StatelessWidget {
       child: Row(
         children: [
           IconButton(
+            style: onDark,
             onPressed: () => Navigator.of(context).maybePop(),
             icon: const Icon(Icons.arrow_back, color: Tone.paint),
             tooltip: 'Leave the demo',
@@ -245,6 +246,7 @@ class _Strip extends StatelessWidget {
                   button: true,
                   selected: i == tab,
                   child: InkWell(
+                    focusColor: Tone.paint.withValues(alpha: .35),
                     onTap: () => onTab(i),
                     child: Column(
                       children: [
@@ -268,6 +270,7 @@ class _Strip extends StatelessWidget {
           ValueListenableBuilder(
             valueListenable: day.paused,
             builder: (_, still, _) => IconButton(
+              style: onDark,
               onPressed: () => day.paused.value = !still,
               icon: Icon(still ? Icons.play_arrow : Icons.pause, color: Tone.paint),
               tooltip: still ? 'Let the vans drive' : 'Stop the vans',
@@ -275,6 +278,7 @@ class _Strip extends StatelessWidget {
           ),
           if (tab == null)
             IconButton(
+              style: onDark,
               onPressed: again,
               icon: const Icon(Icons.replay, color: Tone.paint),
               tooltip: 'Start the day again',

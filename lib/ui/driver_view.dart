@@ -215,11 +215,7 @@ class _DriverViewState extends State<DriverView> {
           icon: Icons.no_accounts,
           action: widget.onCode == null
               ? null
-              : TextButton(
-                  style: TextButton.styleFrom(foregroundColor: Tone.paint),
-                  onPressed: widget.onCode,
-                  child: const Text('I have a code'),
-                ),
+              : TextButton(style: onDark, onPressed: widget.onCode, child: const Text('I have a code')),
         )
       else if (!van.signal)
         Notice(
@@ -256,11 +252,7 @@ class _DriverViewState extends State<DriverView> {
         _refusedWords(k),
         bad: true,
         icon: Icons.error_outline,
-        action: TextButton(
-          style: TextButton.styleFrom(foregroundColor: Tone.paint),
-          onPressed: () => _showRefused(context, k),
-          child: const Text('Look'),
-        ),
+        action: TextButton(style: onDark, onPressed: () => _showRefused(context, k), child: const Text('Look')),
       ),
     ],
   ];
@@ -495,6 +487,7 @@ class PhotoCheck extends StatelessWidget {
       Row(
         children: [
           IconButton(
+            style: onDark,
             onPressed: () => Navigator.pop(context),
             icon: const Icon(Icons.close, color: Tone.paint),
             tooltip: 'Not now',
@@ -518,11 +511,7 @@ class PhotoCheck extends StatelessWidget {
         child: Text(order.cash == 0 ? 'Deliver' : 'Deliver, ${euros(order.cash)} taken', textAlign: TextAlign.center),
       ),
       const SizedBox(height: Gap.s),
-      TextButton(
-        style: TextButton.styleFrom(foregroundColor: Tone.paint),
-        onPressed: () => Navigator.pop(context, false),
-        child: const Text('Take it again'),
-      ),
+      TextButton(style: onDark, onPressed: () => Navigator.pop(context, false), child: const Text('Take it again')),
     ],
   );
 }
