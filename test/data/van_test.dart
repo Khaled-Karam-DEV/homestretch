@@ -142,6 +142,20 @@ void main() {
     expect(ledger.load(line.who).round!.takings, 1000);
   });
 
+  test('the last place before the van stops is sent too, a moment later', () async {
+    final v = Van(line, await Keep.open(phone, 'van.db'), reportEvery: const Duration(milliseconds: 60));
+    open.add(v);
+    await v.open();
+    await v.act(SetOff(v.load!.round!.id));
+    await v.send();
+    for (final lat in [51.701, 51.702, 51.703]) {
+      await v.seen(Fix(Place(lat, -8.5), DateTime.now()));
+    }
+    expect([for (final p in line.places) p.lat], [51.701]);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect([for (final p in line.places) p.lat], [51.701, 51.703]);
+  });
+
   test('news that was already old does not undo what was done since', () async {
     final v = await switchOn();
     await v.act(SetOff(v.load!.round!.id));

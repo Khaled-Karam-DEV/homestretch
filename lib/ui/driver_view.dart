@@ -88,7 +88,7 @@ class _DriverViewState extends State<DriverView> {
     Uint8List? photo;
     // Where the van was a while ago says nothing about where the photo was taken.
     final fix = widget.fix.value, age = fix == null ? null : widget.now().difference(fix.at);
-    final place = age != null && age < const Duration(minutes: 1) ? fix!.place : null;
+    final place = age != null && age < const Duration(seconds: 20) ? fix!.place : null;
     try {
       photo = await widget.takePhoto(o);
     } on NoCamera catch (e) {

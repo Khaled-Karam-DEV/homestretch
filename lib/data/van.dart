@@ -24,7 +24,7 @@ class Van extends ChangeNotifier {
   Load? _shop; // what the shop said last, with the acts it has answered since
   final _line = <Kept>[];
   bool _signal = true, _ready = false, _closed = false;
-  Timer? _again;
+  Timer? _again, _late;
   int _answers = 0, _tries = 0;
   StreamSubscription<void>? _news;
   DateTime? _reported;
@@ -199,7 +199,15 @@ class Van extends ChangeNotifier {
   Future<void> seen(Fix f) async {
     final r = load?.round;
     if (r == null || !r.left || r.over || !_signal) return;
-    if (_reported != null && f.at.difference(_reported!) < reportEvery) return;
+    _late?.cancel();
+    final since = _reported == null ? reportEvery : f.at.difference(_reported!);
+    if (since < reportEvery) {
+      // Too soon. But if the van stops here, this is the place that counts.
+      _late = Timer(reportEvery - since, () {
+        if (!_closed) unawaited(seen(Fix(f.place, f.at.add(reportEvery - since))));
+      });
+      return;
+    }
     _reported = f.at;
     try {
       await _depot.report(f.place);
@@ -212,6 +220,7 @@ class Van extends ChangeNotifier {
   void dispose() {
     _closed = true;
     _again?.cancel();
+    _late?.cancel();
     unawaited(_news?.cancel());
     super.dispose();
   }

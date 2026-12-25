@@ -49,17 +49,17 @@ class PhonePlace {
     _wanted = true;
     // GPS is silent while the van is parked. It is asked, so that a van that
     // stands is not taken for one that is lost, and a lost one not for one that stands.
-    _still = Timer.periodic(const Duration(seconds: 15), (_) => _ask());
+    _still = Timer.periodic(const Duration(seconds: 10), (_) => _ask());
     await _try();
   }
 
   Future<void> _ask() async {
     final last = fix.value?.at;
-    if (_on == null || (last != null && DateTime.now().difference(last) < const Duration(seconds: 14))) return;
+    if (_on == null || (last != null && DateTime.now().difference(last) < const Duration(seconds: 9))) return;
     try {
       _here(
         await Geolocator.getCurrentPosition(
-          locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 12)),
+          locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 9)),
         ),
       );
     } on Object {
@@ -86,7 +86,12 @@ class PhonePlace {
       }
       if (!_wanted) return;
       _on = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5),
+        locationSettings: !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+            ? AndroidSettings(
+                distanceFilter: 5,
+                intervalDuration: const Duration(seconds: 2),
+              ) // by itself, only every 5
+            : const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5),
       ).listen(_here, onError: (Object _) => _wait('GPS stopped. It is tried again by itself.'));
     } on Object {
       _wait('GPS did not start. It is tried again by itself.');
