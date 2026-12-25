@@ -6,6 +6,8 @@ Deliveries for small shops with their own drivers: the driver's whole round beco
 
 *Tap it for the whole film, 30 seconds with sound.*
 
+**[Try the demo in the browser](https://homestretch-street.vercel.app).** An invented shop, no sign-up.
+
 ![Homestretch: every delivery on one straight street](docs/cover.png)
 
 ## At a glance
@@ -90,6 +92,6 @@ The demo keeps its rules in Dart and the real side keeps them in SQL, so one lis
 - A customer's link opens the web version, also when the app is installed.
 - The APK is signed with a debug key, so it is for trying out and not for a store.
 - On a desktop computer the street moves at well over 60 frames a second. With the processor slowed four times, straightening the round ran at about 40.
-- The real side was run on a local Supabase only. Nothing is hosted.
+- The real side was run on a local Supabase only. What is online is the demo: it has no server behind it, and forgets everything when the page is closed.
 
 Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), under the [Open Database Licence](https://opendatacommons.org/licenses/odbl/1-0/). The typeface is [Overpass](assets/fonts/OFL.txt), under the SIL Open Font Licence.
