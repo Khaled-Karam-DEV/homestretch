@@ -36,12 +36,12 @@ class Unroll {
 
   void _sample() {
     if (drive.path.isEmpty) {
-      // Nothing in the van: one point, so that everything below still holds.
-      line = const [Offset.zero];
-      heading = const [-pi / 2];
-      names = const [null];
+      // Nothing in the van: one step, so that everything below still holds.
+      line = const [Offset.zero, Offset(0, -step)];
+      heading = const [-pi / 2, -pi / 2];
+      names = const [null, null];
       stops = const [];
-      _ways = const [];
+      _ways = const [-pi / 2];
       return;
     }
     final path = drive.path, along = drive.along;
@@ -57,6 +57,8 @@ class Unroll {
 
     // Round the corners a little, the way a van takes them.
     final raw = [for (var s = 0.0; s <= drive.length; s += step) at(s)];
+    // Every door next to the shop: still a street of one step.
+    if (raw.length < 2) raw.add(raw.first + const Offset(0, -step));
     var soft = raw;
     for (var pass = 0; pass < 3; pass++) {
       soft = [
