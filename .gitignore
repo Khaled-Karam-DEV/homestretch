@@ -52,3 +52,7 @@ app.*.map.json
 key.properties
 /android/.gradle/
 *.iml
+
+# Supabase CLI
+supabase/.temp/
+supabase/.branches/

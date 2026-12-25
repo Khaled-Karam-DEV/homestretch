@@ -1,0 +1,6 @@
+tags:
+  database:
+    timeout: 2x
+  # Needs a Supabase of your own: see "The real side" in the README.
+  server:
+    timeout: 2x
