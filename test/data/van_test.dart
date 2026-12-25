@@ -1,0 +1,194 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:homestretch/data/depot.dart';
+import 'package:homestretch/data/keep.dart';
+import 'package:homestretch/data/van.dart';
+import 'package:homestretch/domain/act.dart';
+import 'package:homestretch/domain/ledger.dart';
+import 'package:homestretch/domain/order.dart';
+import 'package:homestretch/domain/refusal.dart';
+import 'package:sembast/sembast_memory.dart';
+
+import '../rules/world.dart';
+
+/// The shop's side, on a line that can be cut before or after the shop hears.
+class Line implements DriverDepot {
+  Line(this.ledger, this.who);
+  final Ledger ledger;
+  final String who;
+  bool cut = false, loseAnswers = false;
+  Completer<void>? hold;
+  final heard = <String>[];
+  final places = <Place>[];
+  final _news = StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get news => _news.stream;
+  void tell() => _news.add(null);
+
+  @override
+  Future<Load> load() async {
+    if (cut) throw const Unreachable();
+    final l = ledger.load(who);
+    await hold?.future;
+    return l;
+  }
+
+  @override
+  Future<Refusal?> act(DriverAct a) async {
+    if (cut) throw const Unreachable();
+    heard.add(a.id);
+    final no = ledger.act(who, a);
+    if (loseAnswers) throw const Unreachable('no answer came');
+    return no;
+  }
+
+  @override
+  Future<void> report(Place p, DateTime at) async {
+    if (cut) throw const Unreachable();
+    places.add(p);
+  }
+}
+
+void main() {
+  late Ledger ledger;
+  late Line line;
+  late DatabaseFactory phone;
+  late List<String> orders;
+  final open = <Van>[];
+
+  Future<Van> switchOn() async {
+    final v = Van(line, await Keep.open(phone, 'van.db'));
+    open.add(v);
+    await v.open();
+    return v;
+  }
+
+  setUp(() {
+    phone = newDatabaseFactoryMemory();
+    ledger = Ledger(shopName: 'Nettle & Pike', home: shopHome, now: DateTime.now);
+    final ife = Driver(newId(), 'Ife Adeyemi');
+    ledger.addDriver(ife);
+    line = Line(ledger, ife.id);
+    orders = [];
+    for (var i = 0; i < 3; i++) {
+      final a = anOrder(cash: 1000);
+      expect(ledger.act(boss, a), isNull);
+      expect(ledger.act(boss, HandOut(a.order, ife.id)), isNull);
+      orders.add(a.order);
+    }
+  });
+  tearDown(() {
+    for (final v in open) {
+      v.dispose();
+    }
+    open.clear();
+  });
+
+  Order seen(Van v, int i) => v.load!.orders.firstWhere((o) => o.id == orders[i]);
+
+  test('a whole round without signal, through a closed app, arrives once and in order', () async {
+    var v = await switchOn();
+    line.cut = true;
+    await v.act(SetOff(v.load!.round!.id));
+    await v.act(aDelivery(orders[0], cash: 1000));
+    await v.act(BringBack(orders[1], Reason.nobody));
+    await v.send();
+    expect(v.signal, isFalse);
+    expect(
+      [seen(v, 0).state, seen(v, 1).returned, v.load!.round!.takings],
+      [OrderState.delivered, Reason.nobody, 1000],
+    );
+    expect(ledger.load(line.who).round!.left, isFalse, reason: 'the shop knows nothing yet');
+
+    v = await switchOn(); // the battery died, the phone starts again, still no signal
+    expect(v.waiting, hasLength(3));
+    expect((v.waiting[1].act as Deliver).photo, jpeg());
+    expect(seen(v, 0).state, OrderState.delivered);
+    await v.act(aDelivery(orders[2], cash: 1000));
+    expect(v.load!.round!.over, isTrue);
+
+    line.cut = false;
+    await v.send();
+    expect([v.waiting, v.refused, v.signal], [isEmpty, isEmpty, isTrue]);
+    expect(line.heard, hasLength(4));
+    final truth = ledger.load(line.who);
+    expect([truth.round!.takings, truth.round!.over], [2000, true]);
+  });
+
+  test('the yes gets lost: the phone asks again, and the cash is counted once', () async {
+    final v = await switchOn();
+    await v.act(SetOff(v.load!.round!.id));
+    await v.send();
+    line.loseAnswers = true;
+    await v.act(aDelivery(orders[0], cash: 1000));
+    await v.send();
+    expect(v.waiting, hasLength(1));
+    line.loseAnswers = false;
+    await v.send();
+    expect(v.waiting, isEmpty);
+    expect(line.heard.toSet(), hasLength(2));
+    expect(line.heard.length, greaterThan(2));
+    expect([ledger.load(line.who).round!.takings, v.load!.round!.takings], [1000, 1000]);
+  });
+
+  test('a no stays, with its photo, until it is put away, and does not hold up the rest', () async {
+    var v = await switchOn();
+    line.cut = true;
+    await v.act(SetOff(v.load!.round!.id));
+    await v.act(aDelivery(orders[0], cash: 999));
+    await v.act(aDelivery(orders[1], cash: 1000));
+    line.cut = false;
+    await v.send();
+    await v.refresh();
+    expect(v.waiting, isEmpty);
+    expect(v.refused.single.refused, Refusal.wrongCash);
+    expect([seen(v, 0).state, seen(v, 1).state], [OrderState.loaded, OrderState.delivered]);
+    v = await switchOn();
+    expect((v.refused.single.act as Deliver).photo, jpeg());
+    await v.putAway(v.refused.single);
+    v = await switchOn();
+    expect(v.refused, isEmpty);
+  });
+
+  test('news that was already old does not undo what was done since', () async {
+    final v = await switchOn();
+    await v.act(SetOff(v.load!.round!.id));
+    await v.send();
+    final hold = line.hold = Completer<void>();
+    final asked = v.refresh();
+    await pumpEventQueue();
+    line.hold = null;
+    await v.act(aDelivery(orders[0], cash: 1000));
+    await v.send();
+    final states = <OrderState>{};
+    v.addListener(() => states.add(seen(v, 0).state));
+    hold.complete();
+    await asked;
+    expect(states, {OrderState.delivered});
+  });
+
+  test('a door that was left stays on the road behind the van', () async {
+    final v = await switchOn();
+    await v.act(SetOff(v.load!.round!.id));
+    await v.act(BringBack(orders[0], Reason.address));
+    await v.send();
+    await v.refresh();
+    expect([for (final o in v.load!.orders) o.id], orders);
+    expect(seen(v, 0).returned, Reason.address);
+    expect((await switchOn()).load!.orders, hasLength(3));
+  });
+
+  test('the shop hears where the van is only on a round, and not too often', () async {
+    final v = await switchOn();
+    final t = DateTime.now();
+    await v.seen(Fix(shopHome, t));
+    expect(line.places, isEmpty);
+    await v.act(SetOff(v.load!.round!.id));
+    for (var s = 0; s < 12; s++) {
+      await v.seen(Fix(shopHome, t.add(Duration(seconds: s))));
+    }
+    expect(line.places, hasLength(3));
+  });
+}

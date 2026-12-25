@@ -1,0 +1,204 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../domain/act.dart';
+import '../domain/ahead.dart';
+import '../domain/order.dart';
+import '../domain/refusal.dart';
+import 'depot.dart';
+import 'keep.dart';
+
+/// The driver's round. Everything the driver does is written on the phone
+/// first, shown at once, and sent when there is a signal, in the same order.
+/// An act leaves the phone only after a yes, or after a no with a name; a no
+/// stays on the screen, with its photo, until the driver puts it away.
+class Van extends ChangeNotifier {
+  Van(this._depot, this._keep, {this.now = DateTime.now, this.reportEvery = const Duration(seconds: 5)});
+
+  final DriverDepot _depot;
+  final Keep _keep;
+  final DateTime Function() now;
+  final Duration reportEvery;
+
+  Load? _shop; // what the shop said last, with the acts it has answered since
+  final _line = <Kept>[];
+  bool _signal = true, _ready = false, _closed = false;
+  Timer? _again;
+  int _answers = 0, _tries = 0;
+  StreamSubscription<void>? _news;
+  DateTime? _reported;
+
+  bool get ready => _ready;
+
+  /// The shop does not let this phone in any more.
+  bool shutOut = false;
+
+  /// False while nothing gets through. The driver can carry on.
+  bool get signal => _signal;
+  List<Kept> get waiting => [
+    for (final k in _line)
+      if (k.refused == null) k,
+  ];
+  List<Kept> get refused => [
+    for (final k in _line)
+      if (k.refused != null) k,
+  ];
+
+  /// The round as the driver should see it.
+  Load? get load {
+    var l = _shop;
+    if (l == null) return null;
+    for (final k in waiting) {
+      l = ahead(l!, k.act, now());
+    }
+    return l;
+  }
+
+  Future<void> open() async {
+    _shop = await _keep.load();
+    _line.addAll(await _keep.acts());
+    _news = _depot.news.listen((_) => refresh());
+    _ready = _shop != null;
+    _tell();
+    await send();
+    await refresh();
+  }
+
+  void _tell() {
+    if (!_closed) notifyListeners();
+  }
+
+  Future<void>? _asking;
+  bool _askAgain = false;
+  Future<void> refresh() async {
+    if (_asking != null) {
+      _askAgain = true;
+      return _asking;
+    }
+    final done = Completer<void>();
+    _asking = done.future;
+    try {
+      do {
+        _askAgain = false;
+        final before = _answers;
+        final fresh = await _depot.load();
+        // Something was answered while this was on its way: it may be older than that.
+        if (_answers != before) {
+          _askAgain = true;
+          continue;
+        }
+        shutOut = false;
+        _shop = withLeftDoors(fresh, _shop);
+        await _keep.saveLoad(_shop!);
+        _heard();
+      } while (_askAgain && !_closed);
+    } on ShutOut {
+      shutOut = true;
+    } on Unreachable {
+      _lost();
+    } finally {
+      _ready = true;
+      _asking = null;
+      done.complete();
+      _tell();
+    }
+  }
+
+  /// Null when it is safe on the phone. The sending goes on by itself.
+  Future<void> act(DriverAct a) async {
+    final k = Kept(a);
+    await _keep.add(k);
+    _line.add(k);
+    _tell();
+    unawaited(send());
+  }
+
+  /// The driver has seen the no.
+  Future<void> putAway(Kept k) async {
+    await _keep.settle(k, null);
+    _line.remove(k);
+    _tell();
+  }
+
+  /// One at a time. Asked again meanwhile, it goes round once more.
+  Future<void>? _sending;
+  bool _sendAgain = false;
+  Future<void> send() {
+    if (_sending != null) _sendAgain = true;
+    return _sending ??= _sendAll().whenComplete(() => _sending = null);
+  }
+
+  Future<void> _sendAll() async {
+    _again?.cancel();
+    _sendAgain = false;
+    while (!_closed) {
+      final k = waiting.firstOrNull;
+      if (k == null) return;
+      final Refusal? no;
+      try {
+        no = await _depot.act(k.act);
+      } on Unreachable {
+        _lost();
+        if (!_sendAgain) return;
+        _sendAgain = false;
+        continue;
+      }
+      _answers++;
+      if (no == null) {
+        final after = _shop == null ? null : ahead(_shop!, k.act, now());
+        await _keep.settle(k, after);
+        _shop = after;
+        _line.remove(k);
+      } else {
+        await _keep.refuse(k, no);
+        k.refused = no;
+        unawaited(refresh());
+      }
+      _heard();
+      _tell();
+    }
+  }
+
+  void _heard() {
+    _tries = 0;
+    if (_signal) return;
+    _signal = true;
+    _tell();
+    unawaited(send());
+  }
+
+  void _lost() {
+    _signal = false;
+    _tell();
+    _again?.cancel();
+    if (_closed) return;
+    const waits = [2, 4, 8, 15, 20];
+    _again = Timer(Duration(seconds: waits[_tries++ < waits.length ? _tries - 1 : waits.length - 1]), () async {
+      await send();
+      if (waiting.isEmpty) await refresh();
+    });
+  }
+
+  /// Tells the shop where the van is, now and then. A place that does not get
+  /// through is forgotten: only the newest one matters.
+  Future<void> seen(Fix f) async {
+    final r = load?.round;
+    if (r == null || !r.left || r.over || !_signal) return;
+    if (_reported != null && f.at.difference(_reported!) < reportEvery) return;
+    _reported = f.at;
+    try {
+      await _depot.report(f.place, f.at);
+    } on Unreachable {
+      _lost();
+    }
+  }
+
+  @override
+  void dispose() {
+    _closed = true;
+    _again?.cancel();
+    unawaited(_news?.cancel());
+    super.dispose();
+  }
+}
