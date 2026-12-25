@@ -32,6 +32,14 @@ TextStyle face(double size, int weight, {Color color = Tone.ink, double height =
   fontVariations: [FontVariation('wght', weight.toDouble())],
 );
 
+/// Who uses the keyboard sees where they are: a thick edge, on every button.
+WidgetStateProperty<BorderSide?> focusRing(Color color, {BorderSide? otherwise}) => WidgetStateProperty.resolveWith(
+  (s) => s.contains(WidgetState.focused) ? BorderSide(color: color, width: 4) : otherwise,
+);
+
+/// For buttons on tarmac.
+final onDark = ButtonStyle(foregroundColor: const WidgetStatePropertyAll(Tone.paint), side: focusRing(Tone.paint));
+
 final homestretchTheme = ThemeData(
   useMaterial3: true,
   fontFamily: 'Overpass',
@@ -52,6 +60,14 @@ final homestretchTheme = ThemeData(
     bodySmall: face(14, 500, color: Tone.quiet),
     labelLarge: face(17, 700),
   ),
+  dialogTheme: DialogThemeData(
+    backgroundColor: Tone.paving,
+    titleTextStyle: face(22, 800, height: 1.2),
+    contentTextStyle: face(16, 500, height: 1.4),
+    shape: const RoundedRectangleBorder(borderRadius: Gap.radius),
+  ),
+  focusColor: Tone.ink.withValues(alpha: .2),
+  iconButtonTheme: IconButtonThemeData(style: ButtonStyle(side: focusRing(Tone.ink))),
   splashFactory: InkSparkle.splashFactory,
   filledButtonTheme: FilledButtonThemeData(
     style: FilledButton.styleFrom(
@@ -63,7 +79,7 @@ final homestretchTheme = ThemeData(
       minimumSize: const Size(64, Gap.touch),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       shape: const RoundedRectangleBorder(borderRadius: Gap.radius),
-    ),
+    ).copyWith(side: focusRing(Tone.ink)),
   ),
   textButtonTheme: TextButtonThemeData(
     style: TextButton.styleFrom(
@@ -72,17 +88,20 @@ final homestretchTheme = ThemeData(
       minimumSize: const Size(48, 48),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       shape: const RoundedRectangleBorder(borderRadius: Gap.radius),
-    ),
+    ).copyWith(side: focusRing(Tone.ink)),
   ),
   outlinedButtonTheme: OutlinedButtonThemeData(
-    style: OutlinedButton.styleFrom(
-      foregroundColor: Tone.ink,
-      textStyle: face(17, 700),
-      side: const BorderSide(color: Tone.ink, width: 2),
-      minimumSize: const Size(64, Gap.touch),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      shape: const RoundedRectangleBorder(borderRadius: Gap.radius),
-    ),
+    style:
+        OutlinedButton.styleFrom(
+          foregroundColor: Tone.ink,
+          textStyle: face(17, 700),
+          side: const BorderSide(color: Tone.ink, width: 2),
+          minimumSize: const Size(64, Gap.touch),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          shape: const RoundedRectangleBorder(borderRadius: Gap.radius),
+        ).copyWith(
+          side: focusRing(Tone.ink, otherwise: const BorderSide(color: Tone.ink, width: 2)),
+        ),
   ),
   inputDecorationTheme: InputDecorationTheme(
     filled: true,

@@ -5,6 +5,22 @@ import 'package:flutter_test/flutter_test.dart';
 import '../town.dart';
 
 void main() {
+  test('a street can be typed instead of tapped', () {
+    for (final s in [
+      'Pier Road',
+      '14 pier road',
+      'The Mall, blue gate',
+      "higher o'connell street 3",
+      'HIGHER O’CONNELL STREET',
+    ]) {
+      final p = kinsale.middleOf(s);
+      expect(p, isNotNull, reason: s);
+      expect(s.toLowerCase().replaceAll('’', "'"), contains(kinsale.streetAt(p!)!.toLowerCase()));
+    }
+    expect(kinsale.middleOf('Nowhere Avenue'), isNull);
+    expect(kinsale.middleOf(''), isNull);
+  });
+
   test('the map file is whole and carries its credit', () {
     expect(kinsale.name, 'Kinsale');
     expect(kinsale.credit, '© OpenStreetMap contributors');

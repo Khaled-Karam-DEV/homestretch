@@ -1,12 +1,26 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'data/demo_depot.dart';
 import 'data/depot.dart';
+import 'data/phone.dart';
+import 'data/supabase_depot.dart';
 import 'map/town.dart';
+import 'ui/customer_view.dart';
+import 'ui/demo_page.dart';
 import 'ui/look.dart';
+import 'ui/real_pages.dart';
+import 'ui/shop_view.dart';
 import 'ui/start_page.dart';
+import 'ui/street_painter.dart';
+
+const _url = String.fromEnvironment('SUPABASE_URL'), _key = String.fromEnvironment('SUPABASE_KEY');
+
+/// Where the web version lives. Customers' links start with it.
+const _page = String.fromEnvironment('PAGE_URL');
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -14,19 +28,122 @@ Future<void> main() async {
     yield LicenseEntryWithLineBreaks(['Overpass'], await rootBundle.loadString('assets/fonts/OFL.txt'));
   });
   final town = Town.parse(await rootBundle.loadString('assets/map/town.json'));
-  runApp(Homestretch(town: town, depot: DemoDepot()));
+  Wire? wire;
+  String? trouble, role;
+  if (_url.isEmpty != _key.isEmpty) {
+    trouble = 'This copy was built with half of its server’s address, so only the demo works.';
+  } else if (_url.isNotEmpty) {
+    try {
+      await Supabase.initialize(
+        url: _url,
+        publishableKey: _key,
+        authOptions: const FlutterAuthClientOptions(detectSessionInUri: false),
+        debug: false,
+      );
+      wire = Wire(Supabase.instance.client);
+      role = await Me.role(wire.client.auth.currentUser?.id);
+    } on Object {
+      trouble = 'The shop’s server is not set up right, so only the demo works.';
+    }
+  }
+  runApp(Homestretch(town: town, wire: wire, trouble: trouble, role: role, link: tokenIn(Uri.base)));
 }
 
-class Homestretch extends StatelessWidget {
-  const Homestretch({required this.town, required this.depot, super.key});
+/// The order in a customer's link, such as `…/#/t/0123…`.
+String? tokenIn(Uri u) => RegExp(r'^/t/([0-9a-f]{32})$').firstMatch(u.fragment)?[1];
+
+class Homestretch extends StatefulWidget {
+  const Homestretch({required this.town, this.wire, this.trouble, this.role, this.link, super.key});
   final Town town;
-  final Depot depot;
+  final Wire? wire;
+  final String? trouble, role, link;
+  @override
+  State<Homestretch> createState() => _HomestretchState();
+}
+
+class _HomestretchState extends State<Homestretch> {
+  late final _paths = TownPaths(widget.town);
+  final _nav = GlobalKey<NavigatorState>();
+  late String? _role = widget.role;
+  int _entries = 0; // a new code starts the page anew
+  late final _customer = SupabaseCustomer(widget.wire!, widget.link!);
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.wire != null && _role == null && widget.link == null) unawaited(_askRole());
+  }
+
+  /// An account is there, but this phone forgot whose it is.
+  Future<void> _askRole() async {
+    if (widget.wire!.client.auth.currentSession == null) return;
+    try {
+      final j = await widget.wire!.map('whoami');
+      if (j['role'] case final String role) await _in(role);
+    } on Unreachable {
+      // The start page stays. A code or the next start finds out.
+    }
+  }
+
+  Future<void> _in(String role) async {
+    final user = widget.wire!.client.auth.currentUser?.id;
+    if (user != null) await Me.remember(user, role);
+    if (!mounted) return;
+    setState(() {
+      _role = role;
+      _entries++;
+    });
+    _nav.currentState?.popUntil((r) => r.isFirst);
+  }
+
+  void _go(Widget page) => unawaited(_nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => page)));
+
+  void _code() => _go(CodePage(wire: widget.wire!, onIn: _in));
+
+  Widget _home() {
+    final wire = widget.wire, town = widget.town;
+    if (widget.link != null && wire != null) {
+      return Scaffold(
+        body: SafeArea(
+          child: CustomerView(town: town, paths: _paths, depot: _customer),
+        ),
+      );
+    }
+    if (wire != null && _role == 'owner') {
+      final page = _page.isNotEmpty ? _page : (kIsWeb ? Uri.base.removeFragment().toString() : '');
+      return Scaffold(
+        body: SafeArea(
+          child: ShopView(
+            key: ValueKey(_entries),
+            town: town,
+            paths: _paths,
+            depot: SupabaseShop(wire, page),
+            onCode: _code,
+          ),
+        ),
+      );
+    }
+    if (wire != null && _role == 'driver') {
+      return DriverPage(key: ValueKey(_entries), town: town, paths: _paths, wire: wire, onCode: _code);
+    }
+    return StartPage(
+      town: town,
+      paths: _paths,
+      trouble: widget.link != null
+          ? 'This copy of the app is not connected to a shop, so the link can’t open.'
+          : widget.trouble,
+      onDemo: () => _go(DemoPage(town: town, paths: _paths)),
+      onShop: wire == null ? null : () => _go(OpenShopPage(town: town, paths: _paths, wire: wire, onIn: _in)),
+      onCode: wire == null ? null : _code,
+    );
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'Homestretch',
     debugShowCheckedModeBanner: false,
     theme: homestretchTheme,
-    home: StartPage(town: town, depot: depot),
+    navigatorKey: _nav,
+    home: Builder(builder: (_) => _home()),
   );
 }

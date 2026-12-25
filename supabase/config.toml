@@ -1,0 +1,48 @@
+# The real side on your own computer: npx supabase start
+# Ports of its own, so that it can run beside another project.
+project_id = "homestretch"
+
+[api]
+enabled = true
+port = 55441
+schemas = ["public"]
+max_rows = 1000
+
+[db]
+port = 55442
+shadow_port = 55440
+major_version = 17
+
+[db.seed]
+enabled = false
+
+[realtime]
+enabled = true
+
+[studio]
+enabled = false
+
+[local_smtp]
+enabled = false
+
+[storage]
+enabled = false
+
+[edge_runtime]
+enabled = false
+
+[analytics]
+enabled = false
+
+[auth]
+enabled = true
+site_url = "http://127.0.0.1:8790"
+# A phone gets an account without a name or a password. A code from the shop makes it useful.
+enable_signup = true
+enable_anonymous_sign_ins = true
+
+[auth.rate_limit]
+anonymous_users = 200
+
+[auth.email]
+enable_signup = false

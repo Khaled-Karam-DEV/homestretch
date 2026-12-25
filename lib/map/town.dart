@@ -77,6 +77,46 @@ class Town {
   bool contains(Offset p) => p.dx.abs() <= half.dx && p.dy.abs() <= half.dy;
 
   late final Streets streets = Streets(this);
+
+  /// The middle of the street that [typed] names, such as "14 Pier Road". For
+  /// people who cannot tap a map.
+  Offset? middleOf(String typed) {
+    String plain(String s) => ' ${s.toLowerCase().replaceAll(RegExp("[^a-z]+"), ' ').trim()} ';
+    final words = plain(typed.replaceAll(RegExp("['’]"), ''));
+    Road? best;
+    var name = '';
+    for (final r in roads) {
+      if (r.name == null || r.kind < 0) continue;
+      final n = plain(r.name!.replaceAll(RegExp("['’]"), ''));
+      if (!words.contains(n) || n.length < name.length) continue;
+      if (n.length > name.length || r.points.length > best!.points.length) best = r;
+      name = n;
+    }
+    if (best == null) return null;
+    final p = best.points, i = (p.length - 1) ~/ 2;
+    return Offset.lerp(p[i], p[i + 1], .5);
+  }
+
+  /// The named street nearest to [p].
+  String? streetAt(Offset p) {
+    String? best;
+    var far = double.infinity;
+    for (final r in roads) {
+      if (r.name == null || r.kind < 0) continue;
+      for (var i = 1; i < r.points.length; i++) {
+        final a = r.points[i - 1], ab = r.points[i] - a, ap = p - a;
+        final t = ab.distanceSquared == 0
+            ? 0.0
+            : ((ap.dx * ab.dx + ap.dy * ab.dy) / ab.distanceSquared).clamp(0.0, 1.0);
+        final d = (a + ab * t - p).distanceSquared;
+        if (d < far) {
+          far = d;
+          best = r.name;
+        }
+      }
+    }
+    return best;
+  }
 }
 
 /// The roads as a network a van can drive, one-way streets included.

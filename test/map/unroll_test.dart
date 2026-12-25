@@ -17,6 +17,20 @@ Unroll _round(Random r, int stops) => Unroll(
 );
 
 void main() {
+  test('a door beside the shop, or no door at all, still makes a street', () {
+    const p = Offset(-324, -131);
+    for (final u in [
+      Unroll(kinsale, kinsale.streets.drive(const [])),
+      Unroll(kinsale, kinsale.streets.drive(const [p, p])),
+      Unroll(kinsale, kinsale.streets.drive(const [p, p, p, p])),
+    ]) {
+      expect(u.line.length, greaterThan(1));
+      for (final straight in [0.0, .4, 1.0]) {
+        expect(u.pose(straight, 0).at.every((o) => o.isFinite), isTrue);
+      }
+    }
+  });
+
   final r = Random(3);
   final rounds = [for (var i = 0; i < 8; i++) _round(r, 1 + i)];
 
@@ -91,5 +105,18 @@ void main() {
         expect(p.at.every((o) => o.isFinite), isTrue);
       }
     }
+  });
+
+  test('side streets leave from the road, and a known crossing is among them', () {
+    for (final u in rounds.skip(1)) {
+      expect(u.lanes, isNotEmpty);
+      for (final l in u.lanes) {
+        expect(l.shape.first.distance, lessThan(6));
+        expect(l.shape.length, greaterThan(1));
+      }
+    }
+    final crossed = {for (final u in rounds) ...u.lanes.map((l) => l.name)}..remove(null);
+    expect(crossed.length, greaterThan(10));
+    expect(crossed, contains('Church Street'));
   });
 }

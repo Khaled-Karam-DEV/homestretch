@@ -36,12 +36,12 @@ class Unroll {
 
   void _sample() {
     if (drive.path.isEmpty) {
-      // Nothing in the van: one point, so that everything below still holds.
-      line = const [Offset.zero];
-      heading = const [-pi / 2];
-      names = const [null];
+      // Nothing in the van: one step, so that everything below still holds.
+      line = const [Offset.zero, Offset(0, -step)];
+      heading = const [-pi / 2, -pi / 2];
+      names = const [null, null];
       stops = const [];
-      _ways = const [];
+      _ways = const [-pi / 2];
       return;
     }
     final path = drive.path, along = drive.along;
@@ -57,6 +57,8 @@ class Unroll {
 
     // Round the corners a little, the way a van takes them.
     final raw = [for (var s = 0.0; s <= drive.length; s += step) at(s)];
+    // Every door next to the shop: still a street of one step.
+    if (raw.length < 2) raw.add(raw.first + const Offset(0, -step));
     var soft = raw;
     for (var pass = 0; pass < 3; pass++) {
       soft = [
@@ -174,6 +176,11 @@ class Unroll {
     final n = line.length, a = anchor.clamp(0, n - 1).toDouble(), i0 = a.floor();
     final angle = List<double>.filled(n, 0), done = List<double>.filled(n, 0), at = List<Offset>.filled(n, Offset.zero);
     final up = -pi / 2 + 2 * pi * ((heading[i0] + pi / 2) / (2 * pi)).roundToDouble();
+    if (k >= 1) {
+      // Straight: no corner to work out.
+      final home = Offset.lerp(line[i0], line[min(i0 + 1, n - 1)], a - i0)!;
+      return Pose([for (var i = 0; i < n; i++) Offset(home.dx, home.dy - (i - a) * step)], List<double>.filled(n, up));
+    }
     final longest = max(a, n - 1 - a);
     for (var i = 0; i < n; i++) {
       final late = longest == 0 ? 0.0 : (i - a).abs() / longest * spread;
