@@ -13,7 +13,16 @@ typedef P = Point<double>;
 
 const _drive = {
   'primary': 3, 'secondary': 3, 'tertiary': 2, 'unclassified': 1, 'residential': 1, //
-  'living_street': 1, 'service': 0, 'pedestrian': -1, 'footway': -2, 'path': -2, 'steps': -3, //
+  'living_street': 1,
+  'service': 0,
+  'pedestrian': -1,
+  'footway': -2,
+  'path': -2,
+  'steps': -3,
+  'track': -2,
+  'cycleway': -2,
+  'corridor': -2,
+  'bridleway': -2, //
 };
 
 Future<void> main(List<String> args) async {
@@ -48,14 +57,14 @@ Future<void> main(List<String> args) async {
     final line = [for (final g in geometry.cast<Map<String, dynamic>>()) metres(g['lat'] as num, g['lon'] as num)];
     if (tags['natural'] == 'coastline') coast.add(line);
     if (!line.any(inside)) continue;
-    final kind = _drive[tags['highway']];
+    final kind = roadKind(tags);
     if (kind != null) {
       final service = tags['service'];
       if (service == 'parking_aisle' || service == 'driveway' || tags['access'] == 'private') continue;
       roads.add({
         if (tags['name'] != null) 'n': tags['name'],
         'k': kind,
-        if (tags['oneway'] == 'yes') 'o': 1,
+        if (tags['oneway'] == 'yes' || tags['junction'] == 'roundabout') 'o': 1,
         if (tags['oneway'] == '-1') 'o': -1,
         'p': pack(line),
       });
@@ -63,7 +72,7 @@ Future<void> main(List<String> args) async {
       buildings.add(pack(_thin(line, .4)));
     } else if (tags['man_made'] == 'pier') {
       piers.add(pack(line));
-    } else if (tags['natural'] != 'coastline' && tags['natural'] != 'water') {
+    } else if (tags['highway'] == null && tags['natural'] != 'coastline' && tags['natural'] != 'water') {
       green.add(pack(_thin(line, 1)));
     }
   }
@@ -89,6 +98,14 @@ Future<void> main(List<String> args) async {
   );
 }
 
+/// How big a road is, or below 0 when a van may not use it. The most exact
+/// sign counts: a street closed to motors is a footpath for us.
+int? roadKind(Map<String, Object?> tags) {
+  final kind = _drive[tags['highway']];
+  final sign = tags['motor_vehicle'] ?? tags['vehicle'] ?? tags['access'];
+  return kind != null && kind >= 0 && (sign == 'no' || sign == 'private') ? -2 : kind;
+}
+
 Future<String> _ask(List<double> box) async {
   final query =
       '[out:json][timeout:90][bbox:${box.join(',')}];'
@@ -102,8 +119,9 @@ Future<String> _ask(List<double> box) async {
     request.write('data=${Uri.encodeQueryComponent(query)}');
     final answer = await request.close();
     final text = await answer.transform(utf8.decoder).join();
-    if (answer.statusCode != 200)
+    if (answer.statusCode != 200) {
       throw HttpException('Overpass answered ${answer.statusCode}. Wait a minute and try again.');
+    }
     return text;
   } finally {
     client.close();
@@ -126,7 +144,8 @@ List<List<P>> _land(List<List<P>> pieces, P half) {
   final open = [
     for (final p in pieces) [...p],
   ];
-  for (var joined = true; joined;) {
+  var joined = true;
+  while (joined) {
     joined = false;
     outer:
     for (final a in open) {

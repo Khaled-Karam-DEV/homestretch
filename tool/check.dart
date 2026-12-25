@@ -12,6 +12,7 @@ const parts = {
 
 Future<void> main(List<String> args) async {
   final wanted = args.isEmpty ? ['format', 'analyze', 'guard', 'test', 'web'] : args;
+  final failed = <String>[];
   for (final part in wanted) {
     stdout.writeln('\n== $part');
     final int code;
@@ -33,10 +34,11 @@ Future<void> main(List<String> args) async {
       );
       code = await p.exitCode;
     }
-    if (code != 0) {
-      stderr.writeln('$part failed');
-      exit(1);
-    }
+    if (code != 0) failed.add(part);
+  }
+  if (failed.isNotEmpty) {
+    stderr.writeln('\nFailed: ${failed.join(', ')}');
+    exit(1);
   }
   stdout.writeln('\nAll good: ${wanted.join(', ')}');
 }
@@ -63,10 +65,11 @@ bool forbiddenName(String name) =>
     RegExp(r'(^|/)\.env(?!\.example$)|\.(jks|keystore|pem|p12)$|(^|/)key\.properties$').hasMatch(name);
 
 final _secret = RegExp(
-  r'AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|\bsk[-_](live|test|proj)[A-Za-z0-9_-]{10,}|sb_secret_\w{8,}|'
+  r'AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|\bsk[-_](live|test|proj|ant)[A-Za-z0-9_-]{10,}|'
+  r'sb_secret_\w{8,}|postgres(ql)?://[^\s:/]+:[^\s@]+@(?!127\.0\.0\.1|localhost)|'
   r'AIza[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|BEGIN [A-Z ]*PRIVATE KEY',
 );
-final _path = RegExp(r'[a-zA-Z]:[\\/]+[Uu]sers[\\/]|/home/[a-z]+/');
+final _path = RegExp(r'\b[a-zA-Z]:[\\/]+(users|porgraming|projects)[\\/]|/(home|users)/[a-z]+/', caseSensitive: false);
 
 List<String> problemsIn(String text) => [
   if (_secret.hasMatch(text)) 'looks like it holds a secret',

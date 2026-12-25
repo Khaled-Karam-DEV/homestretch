@@ -10,6 +10,14 @@ class Road {
   final String? name;
   final int kind, oneWay;
   final List<Offset> points;
+
+  double get length {
+    var sum = 0.0;
+    for (var i = 1; i < points.length; i++) {
+      sum += (points[i] - points[i - 1]).distance;
+    }
+    return sum;
+  }
 }
 
 /// A piece of a real town: OpenStreetMap data that ships with the app, in metres
@@ -86,11 +94,11 @@ class Streets {
         if (last != null) {
           final from = points[last], steps = max(1, ((p - from).distance / _gap).ceil());
           for (var k = 1; k < steps; k++) {
-            last = _link(last!, _node(Offset.lerp(from, p, k / steps)!, r.name), r);
+            last = _link(last!, _node(Offset.lerp(from, p, k / steps)!), r);
           }
-          _link(last!, _node(p, r.name), r);
+          _link(last!, _node(p), r);
         }
-        last = _node(p, r.name);
+        last = _node(p);
       }
     }
     _usable = _largestLoop();
@@ -99,14 +107,12 @@ class Streets {
   static const _gap = 8.0; // metres between nodes, so a stop is never far from one
   static const _speed = {0: 4.0, 1: 7.0, 2: 9.0, 3: 11.0}; // metres a second
   final points = <Offset>[];
-  final names = <String?>[];
   final _ids = <Offset, int>{};
-  final _out = <List<(int, double)>>[], _in = <List<int>>[]; // to, seconds
+  final _out = <List<(int, double, String?)>>[], _in = <List<int>>[]; // to, seconds, street
   late final Uint8List _usable;
 
-  int _node(Offset p, String? name) => _ids.putIfAbsent(p, () {
+  int _node(Offset p) => _ids.putIfAbsent(p, () {
     points.add(p);
-    names.add(name);
     _out.add([]);
     _in.add([]);
     return points.length - 1;
@@ -116,11 +122,11 @@ class Streets {
     if (a == b) return b;
     final cost = (points[a] - points[b]).distance / _speed[r.kind]!;
     if (r.oneWay >= 0) {
-      _out[a].add((b, cost));
+      _out[a].add((b, cost, r.name));
       _in[b].add(a);
     }
     if (r.oneWay <= 0) {
-      _out[b].add((a, cost));
+      _out[b].add((a, cost, r.name));
       _in[a].add(b);
     }
     return b;
@@ -189,7 +195,7 @@ class Streets {
       final first = queue.first;
       queue.remove(first);
       final (c, n) = first;
-      for (final (to, step) in _out[n]) {
+      for (final (to, step, _) in _out[n]) {
         final next = c + step;
         if (next < cost[to]) {
           queue.remove((cost[to], to));
@@ -202,14 +208,16 @@ class Streets {
     return (cost, before);
   }
 
-  /// How long the drive through [places] takes, standing still not counted.
-  double seconds(List<Offset> places) {
+  /// Seconds from each of [places] to each other one, standing still not counted.
+  List<List<double>> times(List<Offset> places) {
     final nodes = [for (final p in places) nearest(p)];
-    var sum = 0.0;
-    for (var i = 1; i < nodes.length; i++) {
-      sum += _spread(nodes[i - 1]).$1[nodes[i]];
-    }
-    return sum;
+    return [
+      for (final a in nodes)
+        () {
+          final cost = _spread(a).$1;
+          return [for (final b in nodes) cost[b]];
+        }(),
+    ];
   }
 
   /// The quickest drive through [places] in this order.
@@ -225,7 +233,16 @@ class Streets {
       path.addAll(leg.reversed);
       marks.add(path.length - 1);
     }
-    return Drive([for (final n in path) points[n]], [for (final n in path) names[n]], marks);
+    return Drive([for (final n in path) points[n]], [for (var i = 0; i < path.length; i++) _street(path, i)], marks);
+  }
+
+  /// The street a van is on when it comes to point [i] of [path]. A corner
+  /// belongs to two streets, so the name comes from the way between two points.
+  String? _street(List<int> path, int i) {
+    if (path.length < 2) return null;
+    final from = path[max(0, i - 1)], to = path[max(1, i)];
+    final ways = _out[from].where((e) => e.$1 == to);
+    return ways.isEmpty ? null : ways.reduce((a, b) => a.$2 <= b.$2 ? a : b).$3;
   }
 
   /// A good order for [places], starting and ending at [home]: nearest first,
@@ -233,14 +250,7 @@ class Streets {
   List<int> order(Offset home, List<Offset> places) {
     final n = places.length;
     if (n < 2) return [for (var i = 0; i < n; i++) i];
-    final nodes = [nearest(home), for (final p in places) nearest(p)];
-    final cost = [
-      for (final a in nodes)
-        () {
-          final (c, _) = _spread(a);
-          return [for (final b in nodes) c[b]];
-        }(),
-    ];
+    final cost = times([home, ...places]);
     double length(List<int> o) {
       var sum = cost[0][o.first] + cost[o.last][0];
       for (var i = 1; i < o.length; i++) {
