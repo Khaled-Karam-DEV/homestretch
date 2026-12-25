@@ -116,6 +116,16 @@ void main() {
     await leave(t);
   });
 
+  testWidgets('a camera that is closed without a photo delivers nothing', (t) async {
+    await show(t, photo: (_) async => null);
+    await t.tap(find.text('Photograph the door'));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.text('Can you see the order?'), findsNothing);
+    expect(find.text('Photograph the door'), findsOneWidget);
+    expect(van.waiting.where((k) => k.act is Deliver), isEmpty);
+    await leave(t);
+  });
+
   testWidgets('without a camera or a place it says why, and the driver can try again', (t) async {
     var tries = 0;
     await show(

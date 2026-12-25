@@ -66,11 +66,11 @@ class Phone {
 Refusal? answer(Json j) => j['ok'] == true ? null : Refusal.of(j['no'])!;
 
 class PostgresWorld implements World {
-  PostgresWorld._(this.owner);
+  PostgresWorld._(this.owner, this.firstCode);
+  final String firstCode;
   static Future<PostgresWorld> open() async {
     final owner = await Phone.open();
-    await owner.openShop();
-    return PostgresWorld._(owner);
+    return PostgresWorld._(owner, await owner.openShop());
   }
 
   final Phone owner;

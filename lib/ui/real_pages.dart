@@ -197,17 +197,15 @@ class _OpenShopPageState extends State<OpenShopPage> {
     final (lat, lng) = widget.town.degrees(_place!);
     try {
       await widget.wire.signIn();
-      var j = await widget.wire.map('open_shop', {
+      final j = await widget.wire.map('open_shop', {
         'shop_name': _shop.text,
         'owner_name': _you.text,
         'at_lat': lat,
         'at_lng': lng,
       });
       if (Wire.answer(j) == Refusal.alreadyIn) {
-        // The last try may have worked, and only its answer got lost.
         final role = await widget.wire.role();
-        if (role == 'owner') j = await widget.wire.map('new_owner_code');
-        if (role == 'driver' && mounted) return widget.onIn('driver');
+        if (role != null && mounted) return widget.onIn(role);
       }
       final no = Wire.answer(j);
       if (!mounted) return;
@@ -228,7 +226,7 @@ class _OpenShopPageState extends State<OpenShopPage> {
         back: false,
         children: [
           const Text(
-            'This code opens your shop on another phone. Write it down: it is shown once, and it is the only way back in if this phone is lost.',
+            'Write this code on paper and keep it like a key. It is shown once. If this phone is lost or stolen, it opens your shop on another one and puts every other phone out.',
           ),
           const SizedBox(height: Gap.l),
           CodeWords(k),

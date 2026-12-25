@@ -25,7 +25,7 @@ enum Refusal {
   ),
   notFirst(
     'not_first',
-    'Only the phone that opened the shop can do that. If it is lost, this one can, once the other has been away for seven days.',
+    'Only the phone that opened the shop can do that. If it is lost or stolen, use the code you wrote down when the shop opened.',
   ),
   nobody('nobody', 'This phone does not belong to a shop yet.');
 

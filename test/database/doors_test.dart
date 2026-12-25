@@ -37,6 +37,12 @@ void main() {
 
   Matcher refusedWith(String code) => throwsA(isA<ServerException>().having((e) => e.code, 'code', code));
 
+  Future<Phone> stranger() async {
+    final p = await Phone.open();
+    addTearDown(p.db.close);
+    return p;
+  }
+
   Future<Phone> secondOwnerPhone() async {
     final code = (await w.owner.ask('public.new_owner_code()'))['code'];
     final p = await Phone.open();
@@ -311,6 +317,49 @@ void main() {
       expect((await other.ask('public.new_owner_code()'))['code'], isNotNull);
       expect((await w.owner.ask('public.board()'))['no'], 'not_allowed');
       expect((await other.ask('public.new_owner_code()'))['code'], isNotNull, reason: 'it is the first phone now');
+    });
+    test('the first code gets the owner back in and a thief out, whoever has the first phone', () async {
+      final thief = w.owner, second = await secondOwnerPhone(), a = await out(ife);
+      final forSol = (await thief.ask("public.invite_driver('Sol')"))['code']! as String;
+      expect((await use(second, w.firstCode))['role'], 'owner');
+      for (final sql in ['public.board()', 'public.new_owner_code()', "public.invite_driver('X')"]) {
+        expect((await thief.ask(sql))['no'], 'not_allowed', reason: sql);
+      }
+      expect((await use(await stranger(), forSol))['no'], 'bad_code');
+      expect((await second.ask('public.new_owner_code()'))['code'], isNotNull);
+      expect((await w.of(ife).ask('public.my_round()'))['no'], isNull, reason: 'the drivers carry on');
+      expect((await second.act(TakeBack(a)))['no'], 'driver_left', reason: 'the shop is whole');
+      // On a new phone too, and as often as it is needed.
+      final third = await stranger();
+      expect((await use(third, w.firstCode))['role'], 'owner');
+      expect((await second.ask('public.board()'))['no'], 'not_allowed');
+    });
+    test('a shop whose first answer got lost is opened again, but only while it is new and empty', () async {
+      final p = await stranger();
+      final lost = await p.openShop(), code = await p.openShop();
+      expect((await use(await stranger(), lost))['no'], 'bad_code');
+      expect((await p.act(anOrder()))['ok'], true);
+      expect((await p.ask("public.open_shop('A', 'B', 1, 1)"))['no'], 'already_in');
+      expect((await use(await stranger(), code))['role'], 'owner');
+    });
+    test('codes made or used at the same moment as a new shop code: no way in, no deadlock', () async {
+      for (var i = 0; i < 12; i++) {
+        final other = await secondOwnerPhone(), sol = await stranger();
+        final forIfe = (await w.owner.ask("public.invite_driver('', @d::uuid)", {'d': ife}))['code']! as String;
+        final said = await Future.wait([
+          w.owner.ask('public.new_owner_code()'),
+          other.ask('public.invite_driver(@n)', {'n': 'Sol $i'}),
+          use(sol, forIfe),
+        ]);
+        expect(said[0]['code'], isNotNull);
+        if (said[1]['code'] case final String c) expect((await use(await stranger(), c))['no'], 'bad_code');
+        final db = await connect();
+        await db.execute(
+          Sql.named('update public.people set user_id = @u::uuid where id = @d::uuid'),
+          parameters: {'u': w.of(ife).user, 'd': ife},
+        );
+        await db.close();
+      }
     });
     test('two owner phones that ask at the same moment never both end up outside', () async {
       for (var i = 0; i < 10; i++) {

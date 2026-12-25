@@ -110,8 +110,10 @@ class _ShopViewState extends State<ShopView> {
     ),
   );
 
-  Future<void> _people(Board b) =>
-      showSlab<void>(context, (context) => _People(board: b, depot: widget.depot, act: _do, demo: widget.demo));
+  Future<void> _people(Board b) => showSlab<void>(
+    context,
+    (context) => _People(board: b, depot: widget.depot, act: _do, demo: widget.demo, onCode: widget.onCode),
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -504,7 +506,8 @@ class _OrderSheet extends StatelessWidget {
 
 /// Who drives for the shop, and the codes that let a phone in.
 class _People extends StatefulWidget {
-  const _People({required this.board, required this.depot, required this.act, required this.demo});
+  const _People({required this.board, required this.depot, required this.act, required this.demo, this.onCode});
+  final VoidCallback? onCode;
   final Board board;
   final ShopDepot depot;
   final Future<bool> Function(Act) act;
@@ -598,6 +601,13 @@ class _PeopleState extends State<_People> {
             quiet: true,
           ),
           if (_wrong case final w?) ...[const SizedBox(height: Gap.s), Text(w, style: face(16, 600, color: Tone.red))],
+          if (_wrong == Refusal.notFirst.words && widget.onCode != null) ...[
+            const SizedBox(height: Gap.s),
+            WorkButton('I have the first code', () async {
+              Navigator.pop(context);
+              widget.onCode!();
+            }, quiet: true),
+          ],
           if (_code case final c?) ...[
             const SizedBox(height: Gap.m),
             CodeWords(c),

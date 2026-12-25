@@ -19,7 +19,8 @@ create table public.shops (
   lng double precision not null check (lng between -180 and 180),
   feed uuid not null default gen_random_uuid(),
   next_number integer not null default 1,
-  owner_code bytea not null unique,
+  first_code bytea not null unique, -- only its SHA-256 is kept, like every code
+  owner_code bytea unique, -- for the shop's other phones, once somebody asked for it
   opened_at timestamptz not null default now()
 );
 
@@ -247,18 +248,26 @@ end $$;
 
 -- ------------------------------------------------------------------- opening
 
+-- The phone that asks is the shop's first one. Its code is the shop's first
+-- code: shown once, never again, and stronger than every later one. Asked again
+-- by the same phone before the first order, it is the answer that got lost.
 create function public.open_shop(shop_name text, owner_name text, at_lat float8, at_lng float8) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare who uuid := (select auth.uid()); code text := private.new_code(20); shop uuid;
+declare who uuid := (select auth.uid()); me public.people := private.me(); code text := private.new_code(20); shop uuid;
 begin
   if who is null then return '{"no":"not_allowed"}'; end if;
-  if (private.me()).id is not null then return '{"no":"already_in"}'; end if;
   if char_length(private.clean(shop_name)) not between 1 and 60
     or char_length(private.clean(owner_name)) not between 1 and 60
     or at_lat is null or at_lng is null or at_lat not between -90 and 90 or at_lng not between -180 and 180 then
     return '{"no":"bad_input"}';
   end if;
-  insert into public.shops (name, lat, lng, owner_code)
+  if me.id is not null then
+    update public.shops s set first_code = private.hash(code), name = private.clean(shop_name), lat = at_lat, lng = at_lng
+      where s.id = me.shop_id and me.first and s.opened_at > now() - interval '1 hour' and s.next_number = 1;
+    if not found then return '{"no":"already_in"}'; end if;
+    return jsonb_build_object('ok', true, 'code', code);
+  end if;
+  insert into public.shops (name, lat, lng, first_code)
     values (private.clean(shop_name), at_lat, at_lng, private.hash(code)) returning id into shop;
   insert into public.people (user_id, shop_id, role, name, first)
     values (who, shop, 'owner', private.clean(owner_name), true);
@@ -273,6 +282,8 @@ create function public.invite_driver(driver_name text, driver uuid default null)
 language plpgsql security definer set search_path = '' as $$
 declare me public.people := private.me(); code text := private.new_code(10); called text := private.clean(driver_name);
 begin
+  perform 1 from public.shops s where s.id = me.shop_id for no key update;
+  me := private.me(); -- another phone may have put this one out while it waited
   if me.id is null or me.role <> 'owner' then return '{"no":"not_allowed"}'; end if;
   if driver is not null then
     select p.name into called from public.people p
@@ -295,48 +306,77 @@ begin
   return jsonb_build_object('ok', true, 'code', code);
 end $$;
 
--- A driver's code works once. The shop's own long code opens the shop on another phone.
+-- [p] becomes the only owner phone of the shop. Every other one is out, codes
+-- that nobody used are gone, and [code] is the one that opens the shop from now on.
+create function private.only_owner(p uuid, shop uuid, code bytea) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  delete from public.invites i where i.shop_id = shop and i.used_at is null;
+  update public.people set left_at = now() where shop_id = shop and role = 'owner' and id <> p and left_at is null;
+  if found then perform private.new_feed(shop); end if;
+  update public.people set first = (id = p) where shop_id = shop and role = 'owner';
+  update public.shops set owner_code = code where id = shop;
+end $$;
+
+-- A driver's code works once. The shop's own long code opens the shop on another
+-- phone. The shop's first code also puts every other owner phone out: it is for
+-- the day the first phone is stolen.
 create function public.use_code(code text) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare who uuid := (select auth.uid()); found_invite public.invites; shop uuid; me public.people;
+declare
+  who uuid := (select auth.uid()); h bytea := private.hash(use_code.code);
+  shop uuid; is_first boolean; invite public.invites; me public.people; busy boolean;
 begin
   if who is null then return '{"no":"not_allowed"}'; end if;
   -- One at a time for each person, or many tries at once would all count as the first.
   perform pg_advisory_xact_lock(hashtextextended(who::text, 7));
+  -- The shop before its people and its codes, here and everywhere: whoever comes
+  -- second waits, and then looks again.
+  select coalesce((select i.shop_id from public.invites i where i.code = h),
+                  (select s.id from public.shops s where h in (s.owner_code, s.first_code))) into shop;
+  perform 1 from public.shops s where s.id = shop for no key update;
   me := private.me();
-  if me.role = 'owner' then return '{"no":"already_in"}'; end if;
   delete from public.wrong_codes w where w.user_id = who and w.at < now() - interval '1 hour';
   if (select count(*) from public.wrong_codes w where w.user_id = who) >= 10 then
     return '{"no":"wait"}';
   end if;
   if me.id is not null then
-    -- This phone drives already. It can still become the new phone of another
-    -- driver, if the wrong code was used on it first, and has no round.
     perform 1 from public.people p where p.id = me.id for update;
-    if exists (select 1 from public.rounds r where r.driver_id = me.id and r.finished_at is null)
-      or not exists (select 1 from public.invites i where i.code = private.hash(use_code.code)
-        and i.shop_id = me.shop_id and i.person_id <> me.id and i.used_at is null and i.expires_at > now()) then
-      insert into public.wrong_codes (user_id) values (who);
-      return '{"no":"already_in"}';
+    busy := exists (select 1 from public.rounds r where r.driver_id = me.id and r.finished_at is null);
+  end if;
+
+  select s.first_code = h into is_first from public.shops s where s.id = shop and h in (s.owner_code, s.first_code);
+  if is_first and not coalesce(busy, false) and (me.id is null or me.shop_id = shop) then
+    if me.role is distinct from 'owner' then
+      update public.people set left_at = now() where id = me.id;
+      insert into public.people (user_id, shop_id, role, name) values (who, shop, 'owner', 'Shop') returning * into me;
     end if;
+    perform private.only_owner(me.id, shop, null);
+    return '{"ok":true,"role":"owner"}';
+  end if;
+
+  select * into invite from public.invites i where i.code = h and i.used_at is null and i.expires_at > now();
+  -- A phone that drives already can still become the new phone of another driver,
+  -- if the wrong code was used on it first, and has no round.
+  if me.id is not null and (me.role = 'owner' or busy or invite.person_id is null
+      or invite.person_id = me.id or invite.shop_id <> me.shop_id) then
+    insert into public.wrong_codes (user_id) values (who);
+    return '{"no":"already_in"}';
+  end if;
+  if invite.code is not null then
+    update public.invites i set used_at = now() where i.code = h;
     update public.people set left_at = now() where id = me.id;
-  end if;
-  update public.invites i set used_at = now()
-    where i.code = private.hash(use_code.code) and i.used_at is null and i.expires_at > now()
-    returning * into found_invite;
-  if found_invite.person_id is not null then
-    update public.people p set user_id = who where p.id = found_invite.person_id and p.left_at is null;
-    if not found then return '{"no":"bad_code"}'; end if;
-    perform private.new_feed(found_invite.shop_id);
+    if invite.person_id is not null then
+      update public.people p set user_id = who where p.id = invite.person_id and p.left_at is null;
+      if not found then return '{"no":"bad_code"}'; end if;
+      perform private.new_feed(shop);
+    else
+      insert into public.people (user_id, shop_id, role, name) values (who, shop, 'driver', invite.name);
+      perform private.nudge_shop(shop);
+    end if;
     return '{"ok":true,"role":"driver"}';
   end if;
-  if found_invite.shop_id is not null then
-    insert into public.people (user_id, shop_id, role, name) values (who, found_invite.shop_id, 'driver', found_invite.name);
-    perform private.nudge_shop(found_invite.shop_id);
-    return '{"ok":true,"role":"driver"}';
-  end if;
-  select s.id into shop from public.shops s where s.owner_code = private.hash(use_code.code);
-  if shop is not null then
+  if is_first is not null then
     insert into public.people (user_id, shop_id, role, name) values (who, shop, 'owner', 'Shop');
     return '{"ok":true,"role":"owner"}';
   end if;
@@ -344,28 +384,22 @@ begin
   return '{"no":"bad_code"}';
 end $$;
 
--- A new long code, for when the old one was seen by someone. The old one stops
--- working, codes for drivers that nobody used are gone, and every other phone
--- that opened the shop is out. Only the first phone can do that, or whoever holds
--- a seen code could put the owner out. If the first phone is lost, another one
--- takes its place once it has not looked for seven days.
+-- A new long code for another phone of the shop. Only the first phone can make
+-- one, or whoever holds a seen code could put the owner out. If the first phone
+-- is lost and so is the first code, another phone takes its place once it has
+-- not looked for seven days.
 create function public.new_owner_code() returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare me public.people := private.me(); code text := private.new_code(20);
 begin
-  perform 1 from public.shops s where s.id = me.shop_id for update;
+  perform 1 from public.shops s where s.id = me.shop_id for no key update;
   me := private.me(); -- another phone may have put this one out while it waited
   if me.id is null or me.role <> 'owner' then return '{"no":"not_allowed"}'; end if;
   if not me.first and exists (select 1 from public.people p where p.shop_id = me.shop_id and p.first
     and p.left_at is null and p.seen_at > now() - interval '7 days') then
     return '{"no":"not_first"}';
   end if;
-  delete from public.invites i where i.shop_id = me.shop_id and i.used_at is null;
-  update public.people set first = (id = me.id) where shop_id = me.shop_id and role = 'owner';
-  update public.shops set owner_code = private.hash(code) where id = me.shop_id;
-  update public.people p set left_at = now()
-    where p.shop_id = me.shop_id and p.role = 'owner' and p.id <> me.id and p.left_at is null;
-  if found then perform private.new_feed(me.shop_id); end if;
+  perform private.only_owner(me.id, me.shop_id, private.hash(code));
   return jsonb_build_object('ok', true, 'code', code);
 end $$;
 
@@ -379,7 +413,7 @@ declare n integer;
 begin
   if me.role <> 'owner' then return 'not_allowed'; end if;
   if exists (select 1 from public.orders where id = (b ->> 'order')::uuid) then return 'bad_input'; end if;
-  perform 1 from public.shops s where s.id = me.shop_id for update; -- or many at once would all count as the last
+  perform 1 from public.shops s where s.id = me.shop_id for no key update; -- or many at once would all count as the last
   if (select count(*) from public.orders o where o.shop_id = me.shop_id and o.state in ('shelf', 'loaded')) >= 500
     or (select count(*) from public.orders o where o.shop_id = me.shop_id and o.added_at > now() - interval '1 day') >= 300 then
     return 'too_many';
@@ -562,6 +596,7 @@ language plpgsql security definer set search_path = '' as $$
 declare d public.people;
 begin
   if me.role <> 'owner' then return 'not_allowed'; end if;
+  perform 1 from public.shops s where s.id = me.shop_id for no key update;
   select * into d from public.people p
     where p.id = (b ->> 'driver')::uuid and p.shop_id = me.shop_id and p.role = 'driver' and p.left_at is null for update;
   if d.id is null then return 'not_found'; end if;

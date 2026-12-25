@@ -119,9 +119,7 @@ void main() {
       t,
       shop([
         ('open_shop', null),
-        ('open_shop', {'no': 'already_in'}),
-        ('whoami', {'ok': true, 'role': 'owner'}),
-        ('new_owner_code', {'ok': true, 'code': 'ABCDEFGHJKMNPQRSTUVW'}),
+        ('open_shop', {'ok': true, 'code': 'ABCDEFGHJKMNPQRSTUVW'}),
       ]),
     );
     await fill(t);
