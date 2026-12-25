@@ -12,17 +12,25 @@ import 'files_io.dart' if (dart.library.js_interop) 'files_web.dart';
 import 'keep.dart';
 import 'photo.dart';
 
-/// The driver's memory on this phone. One for each account.
-Future<Keep> openKeep(String user) async => Keep.open(files, await place('van-$user.db'));
+/// The driver's memory on this phone. One file, whoever signs in: a delivery
+/// made before the sign-in ended must still find its way out.
+Future<Keep> openKeep(String user) async {
+  final path = await place('van.db');
+  return Keep.open(files, path, disk: diskAt(path), user: user);
+}
 
 /// Who this phone belongs to: 'owner' or 'driver'. Kept here so that the app
 /// opens on the right screen without a signal.
 class Me {
   static final _me = stringMapStoreFactory.store('me').record('role');
   static Future<Database> _db() async => files.openDatabase(await place('me.db'));
-  static Future<String?> role(String user) async {
+
+  /// The role of [user]. Without one, a driver whose sign-in ended is still a
+  /// driver: their round and what waits to be sent are on this phone.
+  static Future<String?> role(String? user) async {
     final r = await _me.get(await _db());
-    return r?['user'] == user ? r!['role'] as String? : null;
+    if (r == null) return null;
+    return r['user'] == user || (user == null && r['role'] == 'driver') ? r['role'] as String? : null;
   }
 
   static Future<void> remember(String user, String role) async => _me.put(await _db(), {'user': user, 'role': role});
@@ -33,13 +41,37 @@ class PhonePlace {
   final fix = ValueNotifier<Fix?>(null);
   final trouble = ValueNotifier<String?>(null);
   StreamSubscription<Position>? _on;
-  Timer? _again;
+  Timer? _again, _still;
   bool _wanted = false;
 
   Future<void> start() async {
     if (_wanted) return;
     _wanted = true;
+    // GPS is silent while the van is parked. It is asked, so that a van that
+    // stands is not taken for one that is lost, and a lost one not for one that stands.
+    _still = Timer.periodic(const Duration(seconds: 15), (_) => _ask());
     await _try();
+  }
+
+  Future<void> _ask() async {
+    final last = fix.value?.at;
+    if (_on == null || (last != null && DateTime.now().difference(last) < const Duration(seconds: 14))) return;
+    try {
+      _here(
+        await Geolocator.getCurrentPosition(
+          locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 12)),
+        ),
+      );
+    } on Object {
+      // No place this time. The shop sees that the van has gone quiet.
+    }
+  }
+
+  void _here(Position p) {
+    // A place that may be a street away would only make the van jump.
+    if (!_wanted || p.accuracy > 80) return;
+    trouble.value = null;
+    fix.value = Fix(Place(p.latitude, p.longitude), DateTime.now());
   }
 
   Future<void> _try() async {
@@ -53,15 +85,9 @@ class PhonePlace {
         return _wait('This app may not see where you are. You can allow it in the phone’s settings.');
       }
       if (!_wanted) return;
-      _on =
-          Geolocator.getPositionStream(
-            locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5),
-          ).listen((p) {
-            // A place that may be a street away would only make the van jump.
-            if (p.accuracy > 80) return;
-            trouble.value = null;
-            fix.value = Fix(Place(p.latitude, p.longitude), p.timestamp);
-          }, onError: (Object _) => _wait('GPS stopped. It is tried again by itself.'));
+      _on = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 5),
+      ).listen(_here, onError: (Object _) => _wait('GPS stopped. It is tried again by itself.'));
     } on Object {
       _wait('GPS did not start. It is tried again by itself.');
     }
@@ -78,6 +104,7 @@ class PhonePlace {
   void dispose() {
     _wanted = false;
     _again?.cancel();
+    _still?.cancel();
     unawaited(_on?.cancel());
     fix.dispose();
     trouble.dispose();

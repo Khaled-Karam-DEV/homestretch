@@ -13,6 +13,12 @@ class Unreachable implements Exception {
   String toString() => 'Unreachable: $why';
 }
 
+/// The server does not know this phone's sign-in any more. Also "later": what is
+/// waiting stays, and goes once somebody signs in with a code.
+class SignedOut extends Unreachable {
+  const SignedOut() : super('signed out');
+}
+
 /// This phone does not belong to the shop, or not any more.
 class ShutOut implements Exception {
   const ShutOut();
@@ -27,10 +33,11 @@ abstract interface class ShopDepot {
   Future<Refusal?> act(Act a);
   Future<Uint8List?> photo(String order);
 
-  /// A code for a new driver, or the refusal.
-  Future<(String?, Refusal?)> invite(String name);
+  /// A code for a new driver, or the refusal. With [driver], a new phone for somebody who drives already.
+  Future<(String?, Refusal?)> invite(String name, {String? driver});
 
-  /// A new code to open this shop on another phone. The old one stops working.
+  /// A new code to open this shop on another phone. The old one stops working, and
+  /// the other phones that opened the shop are out.
   Future<(String?, Refusal?)> newCode();
 
   /// What the customer opens. Null when this copy does not know its address on the web.
@@ -41,7 +48,7 @@ abstract interface class DriverDepot {
   Stream<void> get news;
   Future<Load> load();
   Future<Refusal?> act(DriverAct a);
-  Future<void> report(Place p, DateTime at);
+  Future<void> report(Place p);
 }
 
 abstract interface class CustomerDepot {

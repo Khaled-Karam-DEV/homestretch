@@ -97,13 +97,8 @@ class PostgresWorld implements World {
   @override
   Future<Refusal?> act(String who, Act a) async => answer(await of(who).act(a));
   @override
-  Future<Refusal?> report(String who, Place p, DateTime at) async => answer(
-    await of(who).ask('public.report_place(@lat::float8, @lng::float8, @at::timestamptz)', {
-      'lat': p.lat,
-      'lng': p.lng,
-      'at': at.toUtc().toIso8601String(),
-    }),
-  );
+  Future<Refusal?> report(String who, Place p) async =>
+      answer(await of(who).ask('public.report_place(@lat::float8, @lng::float8)', {'lat': p.lat, 'lng': p.lng}));
   @override
   Future<Board> board() async => Board.of(await owner.ask('public.board()'));
   @override

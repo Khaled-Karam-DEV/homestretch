@@ -23,6 +23,7 @@ class ShopView extends StatefulWidget {
     required this.depot,
     this.demo = false,
     this.onFollow,
+    this.onCode,
     super.key,
   });
   final Town town;
@@ -32,6 +33,9 @@ class ShopView extends StatefulWidget {
 
   /// The demo shows what a customer sees instead of sending a link.
   final ValueChanged<Order>? onFollow;
+
+  /// Where the shop's code is written, when this phone is not let in any more.
+  final VoidCallback? onCode;
   @override
   State<ShopView> createState() => _ShopViewState();
 }
@@ -52,7 +56,7 @@ class _ShopViewState extends State<ShopView> {
       if (no != null && mounted) say(context, no.words);
       return no == null;
     } on Unreachable {
-      if (mounted) say(context, 'No answer from the server, so nothing was changed for sure. Try again.');
+      if (mounted) say(context, 'No answer. It may have worked: look before you try again.');
       return false;
     } finally {
       unawaited(_live.ask());
@@ -114,7 +118,7 @@ class _ShopViewState extends State<ShopView> {
     listenable: _live,
     builder: (context, _) {
       final b = _live.value, text = Theme.of(context).textTheme;
-      if (b == null) {
+      if (b == null || _live.out) {
         return Center(
           child: Padding(
             padding: const EdgeInsets.all(Gap.l),
@@ -131,6 +135,10 @@ class _ShopViewState extends State<ShopView> {
                   textAlign: TextAlign.center,
                 ),
                 if (_live.lost) ...[const SizedBox(height: Gap.m), WorkButton('Try again', _live.ask, quiet: true)],
+                if (_live.out && widget.onCode != null) ...[
+                  const SizedBox(height: Gap.m),
+                  WorkButton('I have a code', () async => widget.onCode!()),
+                ],
               ],
             ),
           ),
@@ -543,7 +551,14 @@ class _PeopleState extends State<_People> {
           Row(
             children: [
               Expanded(child: Text(d.name, style: text.titleMedium)),
-              if (!widget.demo)
+              if (!widget.demo) ...[
+                TextButton(
+                  onPressed: () => _get(
+                    () => widget.depot.invite(d.name, driver: d.id),
+                    'For ${d.name}’s new phone. The round goes on there, and the old phone is out.',
+                  ),
+                  child: const Text('New phone'),
+                ),
                 TextButton(
                   onPressed: () async {
                     if (await widget.act(LetGo(d.id)) && mounted) {
@@ -552,6 +567,7 @@ class _PeopleState extends State<_People> {
                   },
                   child: const Text('Remove'),
                 ),
+              ],
             ],
           ),
         const SizedBox(height: Gap.m),
@@ -577,7 +593,7 @@ class _PeopleState extends State<_People> {
             'Open this shop on another phone',
             () => _get(
               widget.depot.newCode,
-              'Opens the whole shop. Any older shop code has stopped working. Keep it like a key.',
+              'Opens the whole shop. The older code has stopped working, and other phones that had the shop open are out. Keep it like a key.',
             ),
             quiet: true,
           ),

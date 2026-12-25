@@ -269,6 +269,59 @@ void main() {
       addTearDown(p.db.close);
       expect((await use(p, first))['no'], 'bad_code');
     });
+    test('and puts out every other phone that had the shop open', () async {
+      final other = await secondOwnerPhone();
+      expect((await other.ask('public.board()'))['no'], isNull);
+      final feed = (await w.board()).shop.feed;
+      await w.owner.ask('public.new_owner_code()');
+      expect((await other.ask('public.board()'))['no'], 'not_allowed');
+      expect((await other.ask('public.new_owner_code()'))['no'], 'not_allowed');
+      expect((await w.board()).shop.feed, isNot(feed), reason: 'the old topic is known outside');
+    });
+    test('a driver with a lost phone goes on with a new one, in the middle of the round', () async {
+      final a = await out(ife, cash: 700);
+      final lost = w.of(ife);
+      final d = aDelivery(a, cash: 700);
+      final code = (await w.owner.ask("public.invite_driver('', @d::uuid)", {'d': ife}))['code']! as String;
+      final phone = await Phone.open();
+      addTearDown(phone.db.close);
+      expect(await use(phone, code), {'ok': true, 'role': 'driver'});
+      expect((await lost.ask('public.my_round()'))['no'], 'not_allowed');
+      expect((await lost.act(d))['no'], 'not_allowed');
+      expect((await phone.ask('public.my_round()'))['round'], isNotNull);
+      expect(answer(await phone.act(d)), isNull);
+      expect((await phone.act(d))['again'], isTrue);
+      final b = await w.board();
+      expect([b.drivers.length, b.rounds.single.takings], [2, 700]);
+    });
+    test('a new phone is only for the shop’s own drivers, and only while they are there', () async {
+      final other = await PostgresWorld.open();
+      addTearDown(other.close);
+      Future<Json> phoneFor(PostgresWorld x, String d) => x.owner.ask("public.invite_driver('', @d::uuid)", {'d': d});
+      expect((await phoneFor(other, ife))['no'], 'not_found');
+      final code = (await phoneFor(w, ife))['code']! as String;
+      expect(await w.act(boss, LetGo(ife)), isNull);
+      final p = await Phone.open();
+      addTearDown(p.db.close);
+      expect((await use(p, code))['no'], 'bad_code');
+    });
+    test('a second code for the same name ends the first, and twenty are enough', () async {
+      Future<Json> invite(String n) => w.owner.ask('public.invite_driver(@n)', {'n': n});
+      final first = (await invite('Sol'))['code']! as String;
+      await invite('Sol');
+      final p = await Phone.open();
+      addTearDown(p.db.close);
+      expect((await use(p, first))['no'], 'bad_code');
+      for (var i = 1; i < 20; i++) {
+        expect((await invite('Sol $i'))['no'], isNull);
+      }
+      expect((await invite('One more'))['no'], 'too_many');
+    });
+    test('somebody who left does not know the shop’s topic any more', () async {
+      final feed = (await w.board()).shop.feed;
+      expect(await w.act(boss, LetGo(ife)), isNull);
+      expect((await w.board()).shop.feed, isNot(feed));
+    });
     test('codes are not kept in the clear, and only the shop makes them', () async {
       expect((await w.of(ife).ask("public.invite_driver('X')"))['no'], 'not_allowed');
       expect((await w.of(ife).ask('public.new_owner_code()'))['no'], 'not_allowed');

@@ -7,6 +7,7 @@ import '../data/keep.dart';
 import '../data/phone.dart';
 import '../data/supabase_depot.dart';
 import '../data/van.dart';
+import '../domain/refusal.dart';
 import '../map/town.dart';
 import 'driver_view.dart';
 import 'look.dart';
@@ -16,10 +17,11 @@ import 'town_map.dart';
 
 /// The driver's phone: the real van, with GPS and the camera.
 class DriverPage extends StatefulWidget {
-  const DriverPage({required this.town, required this.paths, required this.wire, super.key});
+  const DriverPage({required this.town, required this.paths, required this.wire, this.onCode, super.key});
   final Town town;
   final TownPaths paths;
   final Wire wire;
+  final VoidCallback? onCode;
   @override
   State<DriverPage> createState() => _DriverPageState();
 }
@@ -28,7 +30,6 @@ class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
   final _place = PhonePlace();
   Van? _van;
   String? _trouble;
-  Timer? _still;
 
   @override
   void initState() {
@@ -40,9 +41,10 @@ class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
   Future<void> _open() async {
     final Keep keep;
     try {
-      keep = await openKeep(widget.wire.client.auth.currentUser!.id);
+      keep = await openKeep(widget.wire.client.auth.currentUser?.id ?? '');
     } on Object {
       // Without its memory the app could lose a delivery, so it does not start.
+      if (!mounted) return;
       return setState(
         () => _trouble = 'This phone does not let the app save anything. Without that a delivery could be lost.',
       );
@@ -56,11 +58,6 @@ class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
     _place.fix.addListener(() {
       if (_place.fix.value case final f?) unawaited(van.seen(f));
     });
-    // A parked van gets no new place from GPS. The shop should not take that for silence.
-    _still = Timer.periodic(const Duration(seconds: 15), (_) {
-      final f = _place.fix.value;
-      if (f != null && _place.trouble.value == null) unawaited(van.seen(Fix(f.place, DateTime.now())));
-    });
     setState(() => _van = van);
     await van.open();
   }
@@ -73,7 +70,6 @@ class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _still?.cancel();
     _place.dispose();
     _van?.dispose();
     super.dispose();
@@ -97,6 +93,7 @@ class _DriverPageState extends State<DriverPage> with WidgetsBindingObserver {
               fix: _place.fix,
               noPlace: _place.trouble,
               takePhoto: takePhoto,
+              onCode: widget.onCode,
             ),
     ),
   );
@@ -127,9 +124,11 @@ class _CodePageState extends State<CodePage> {
       await widget.wire.signIn();
       final j = await widget.wire.map('use_code', {'code': _code.text});
       final no = Wire.answer(j);
+      // The last try may have worked, and only its answer got lost.
+      final role = no == Refusal.alreadyIn ? await widget.wire.role() : j['role'] as String?;
       if (!mounted) return;
-      if (no != null) return setState(() => _wrong = no.words);
-      widget.onIn(j['role']! as String);
+      if (role == null) return setState(() => _wrong = no?.words ?? Refusal.badCode.words);
+      widget.onIn(role);
     } on Unreachable {
       if (mounted) setState(() => _wrong = 'No answer. Check your signal, then try again.');
     }
@@ -188,12 +187,18 @@ class _OpenShopPageState extends State<OpenShopPage> {
     final (lat, lng) = widget.town.degrees(_place!);
     try {
       await widget.wire.signIn();
-      final j = await widget.wire.map('open_shop', {
+      var j = await widget.wire.map('open_shop', {
         'shop_name': _shop.text,
         'owner_name': _you.text,
         'at_lat': lat,
         'at_lng': lng,
       });
+      if (Wire.answer(j) == Refusal.alreadyIn) {
+        // The last try may have worked, and only its answer got lost.
+        final role = await widget.wire.role();
+        if (role == 'owner') j = await widget.wire.map('new_owner_code');
+        if (role == 'driver' && mounted) return widget.onIn('driver');
+      }
       final no = Wire.answer(j);
       if (!mounted) return;
       setState(() {

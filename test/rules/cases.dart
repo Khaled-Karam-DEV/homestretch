@@ -50,6 +50,8 @@ void rules(Future<World> Function() open) {
       for (final bad in [
         anOrder(customer: '  '),
         anOrder(customer: 'x' * 61),
+        for (final empty in ['\n', '\t', '\u00a0 \u2003']) anOrder(customer: empty),
+        anOrder(customer: '🥖' * 61),
         anOrder(cash: -1),
         anOrder(cash: 500001),
         anOrder(place: const Place(91, 0)),
@@ -57,6 +59,16 @@ void rules(Future<World> Function() open) {
         await no(boss, bad, Refusal.badInput);
       }
       expect((await w.board()).orders, isEmpty);
+    });
+    test('counts letters, not halves of them, and drops the space around', () async {
+      expect((await see(await add(customer: '🥖' * 60))).customer, '🥖' * 60);
+      expect((await see(await add(customer: '\u00a0Maeve\n'))).customer, 'Maeve');
+    });
+    test('has an end: three hundred orders in a day', () async {
+      for (var i = 0; i < 300; i++) {
+        await yes(boss, anOrder());
+      }
+      await no(boss, anOrder(), Refusal.tooMany);
     });
     test('a refused order does not use up a number', () async {
       await no(boss, anOrder(customer: ''), Refusal.badInput);
@@ -269,8 +281,18 @@ void rules(Future<World> Function() open) {
   });
 
   group('the customer', () {
+    // Two doors half a kilometre apart, and the round has started.
+    Future<(String, String)> two() async {
+      final a = await add(), b = await add(place: const Place(51.7100, -8.5210));
+      for (final o in [a, b]) {
+        await yes(boss, HandOut(o, ife));
+      }
+      await yes(ife, SetOff((await roundOf(ife)).id));
+      return (a, b);
+    }
+
     test('sees the doors before theirs, never the exact van until they are next', () async {
-      final [a, b] = await out(ife, 2);
+      final (a, b) = await two();
       final link = (await see(b)).token!;
       await yesReport(w, ife, const Place(51.70561, -8.52149));
       var t = (await w.track(link))!;
@@ -278,12 +300,28 @@ void rules(Future<World> Function() open) {
       expect([t.van!.place.lat, t.van!.place.lng], [51.706, -8.521]);
       await yes(ife, aDelivery(a));
       t = (await w.track(link))!;
-      expect([t.before, t.van!.exact, t.van!.place.lat], [0, true, 51.70561]);
+      // Next now, but the van still stands at the other customer's door.
+      expect([t.before, t.van!.exact, t.van!.place.lat], [0, false, 51.706]);
+      await yesReport(w, ife, const Place(51.70761, -8.52149));
+      t = (await w.track(link))!;
+      expect([t.before, t.van!.exact, t.van!.place.lat], [0, true, 51.70761]);
       expect(await w.trackPhoto(link), isNull);
       await yes(ife, aDelivery(b));
       t = (await w.track(link))!;
       expect([t.state, t.before, t.van], [OrderState.delivered, null, null]);
       expect(await w.trackPhoto(link), jpeg());
+    });
+    test('never sees the van at a door that was left, or at one that comes later', () async {
+      final (a, b) = await two();
+      final links = [
+        for (final o in [a, b]) (await see(o)).token!,
+      ];
+      await yesReport(w, ife, const Place(51.70991, -8.52101)); // b first, although a is next
+      expect((await w.track(links[0]))!.van!.exact, isFalse);
+      await yesReport(w, ife, const Place(51.70531, -8.52101));
+      expect((await w.track(links[0]))!.van!.exact, isTrue);
+      await yes(ife, BringBack(a, Reason.nobody));
+      expect((await w.track(links[1]))!.van!.exact, isFalse);
     });
     test('sees no van before it leaves, and nothing at all with a wrong link', () async {
       final o = await add();
@@ -296,20 +334,20 @@ void rules(Future<World> Function() open) {
   });
 
   group('the van', () {
-    test('is only followed on a round, and never goes back in time', () async {
-      expect(await w.report(ife, shopHome, DateTime.now()), Refusal.notStarted);
-      expect(await w.report(boss, shopHome, DateTime.now()), Refusal.notAllowed);
+    test('is only followed on a round, by the server’s clock', () async {
+      expect(await w.report(ife, shopHome), Refusal.notStarted);
+      expect(await w.report(boss, shopHome), Refusal.notAllowed);
       final [o] = await out(ife, 1);
-      expect(await w.report(ife, const Place(0, 200), DateTime.now()), Refusal.badInput);
-      final now = DateTime.now();
-      await yesReport(w, ife, const Place(51.70, -8.52), now.subtract(const Duration(seconds: 5)));
-      await yesReport(w, ife, const Place(51.60, -8.42), now.subtract(const Duration(minutes: 5)));
-      expect((await roundOf(ife)).van!.place.lat, 51.70);
+      expect(await w.report(ife, const Place(0, 200)), Refusal.badInput);
+      await yesReport(w, ife, const Place(51.60, -8.42));
+      await yesReport(w, ife, const Place(51.70, -8.52));
+      final van = (await roundOf(ife)).van!;
+      expect(van.place.lat, 51.70);
+      expect((await w.board()).shop.now.difference(van.at).inSeconds.abs(), lessThan(5));
       await yes(ife, aDelivery(o));
       expect((await roundOf(ife)).van, isNull);
     });
   });
 }
 
-Future<void> yesReport(World w, String who, Place p, [DateTime? at]) async =>
-    expect(await w.report(who, p, at ?? DateTime.now()), isNull);
+Future<void> yesReport(World w, String who, Place p) async => expect(await w.report(who, p), isNull);

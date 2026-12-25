@@ -114,6 +114,34 @@ void main() {
     expect(v.refused, isEmpty);
   });
 
+  test('the sign-in ends in the middle of a round: the driver carries on, and a new code sends it all', () async {
+    var v = await switchOn();
+    await v.act(SetOff(v.load!.round!.id));
+    await v.send();
+    line.signedIn = false;
+    await v.act(aDelivery(orders[0], cash: 1000));
+    await v.send();
+    expect([v.signedOut, v.waiting.length, seen(v, 0).state], [true, 1, OrderState.delivered]);
+    line.signedIn = true;
+    v = await switchOn();
+    expect([v.signedOut, v.waiting.length], [false, 0]);
+    expect(ledger.load(line.who).round!.takings, 1000);
+  });
+
+  test('a phone that is not let in forgets the round, but not the delivery', () async {
+    var v = await switchOn();
+    await v.act(SetOff(v.load!.round!.id));
+    await v.send();
+    line.letIn = false;
+    await v.act(aDelivery(orders[0], cash: 1000));
+    await v.send();
+    expect([v.shutOut, v.load, v.waiting.length], [true, null, 1]);
+    line.letIn = true;
+    v = await switchOn();
+    expect([v.shutOut, v.waiting.length], [false, 0]);
+    expect(ledger.load(line.who).round!.takings, 1000);
+  });
+
   test('news that was already old does not undo what was done since', () async {
     final v = await switchOn();
     await v.act(SetOff(v.load!.round!.id));

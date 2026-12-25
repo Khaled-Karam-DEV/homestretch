@@ -152,6 +152,24 @@ void main() {
     }
   });
 
+  test('a driver whose phone is lost goes on with a new one', () async {
+    final (_, shop) = await aShop();
+    final (old, id) = await aDriver(shop, 'Ife');
+    final add = anOrder(cash: 500);
+    await shop.act(add);
+    await shop.act(HandOut(add.order, id));
+    await SupabaseDriver(old).act(SetOff((await SupabaseDriver(old).load()).round!.id));
+    final (code, no) = await shop.invite('', driver: id);
+    expect(no, isNull);
+    final fresh = await phone();
+    expect(Wire.answer(await fresh.map('use_code', {'code': code})), isNull);
+    final d = Deliver(add.order, photo: jpeg(), takenAt: DateTime.now(), cash: 500);
+    await expectLater(SupabaseDriver(old).act(d), throwsA(isA<ShutOut>()));
+    expect((await SupabaseDriver(fresh).load()).orders.single.id, add.order);
+    expect(await SupabaseDriver(fresh).act(d), isNull);
+    expect((await shop.board()).rounds.single.takings, 500);
+  });
+
   test('a driver who was let go is shut out, and a used code is worth nothing', () async {
     final (_, shop) = await aShop();
     final (code, _) = await shop.invite('Ife');

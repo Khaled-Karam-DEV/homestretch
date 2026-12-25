@@ -30,7 +30,9 @@ Future<void> main() async {
   final town = Town.parse(await rootBundle.loadString('assets/map/town.json'));
   Wire? wire;
   String? trouble, role;
-  if (_url.isNotEmpty && _key.isNotEmpty) {
+  if (_url.isEmpty != _key.isEmpty) {
+    trouble = 'This copy was built with half of its server’s address, so only the demo works.';
+  } else if (_url.isNotEmpty) {
     try {
       await Supabase.initialize(
         url: _url,
@@ -39,7 +41,7 @@ Future<void> main() async {
         debug: false,
       );
       wire = Wire(Supabase.instance.client);
-      if (wire.client.auth.currentUser?.id case final user?) role = await Me.role(user);
+      role = await Me.role(wire.client.auth.currentUser?.id);
     } on Object {
       trouble = 'The shop’s server is not set up right, so only the demo works.';
     }
@@ -63,6 +65,7 @@ class _HomestretchState extends State<Homestretch> {
   late final _paths = TownPaths(widget.town);
   final _nav = GlobalKey<NavigatorState>();
   late String? _role = widget.role;
+  int _entries = 0; // a new code starts the page anew
   late final _customer = SupabaseCustomer(widget.wire!, widget.link!);
 
   @override
@@ -86,11 +89,16 @@ class _HomestretchState extends State<Homestretch> {
     final user = widget.wire!.client.auth.currentUser?.id;
     if (user != null) await Me.remember(user, role);
     if (!mounted) return;
-    setState(() => _role = role);
+    setState(() {
+      _role = role;
+      _entries++;
+    });
     _nav.currentState?.popUntil((r) => r.isFirst);
   }
 
   void _go(Widget page) => unawaited(_nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => page)));
+
+  void _code() => _go(CodePage(wire: widget.wire!, onIn: _in));
 
   Widget _home() {
     final wire = widget.wire, town = widget.town;
@@ -105,11 +113,19 @@ class _HomestretchState extends State<Homestretch> {
       final page = _page.isNotEmpty ? _page : (kIsWeb ? Uri.base.removeFragment().toString() : '');
       return Scaffold(
         body: SafeArea(
-          child: ShopView(town: town, paths: _paths, depot: SupabaseShop(wire, page)),
+          child: ShopView(
+            key: ValueKey(_entries),
+            town: town,
+            paths: _paths,
+            depot: SupabaseShop(wire, page),
+            onCode: _code,
+          ),
         ),
       );
     }
-    if (wire != null && _role == 'driver') return DriverPage(town: town, paths: _paths, wire: wire);
+    if (wire != null && _role == 'driver') {
+      return DriverPage(key: ValueKey(_entries), town: town, paths: _paths, wire: wire, onCode: _code);
+    }
     return StartPage(
       town: town,
       paths: _paths,
@@ -118,7 +134,7 @@ class _HomestretchState extends State<Homestretch> {
           : widget.trouble,
       onDemo: () => _go(DemoPage(town: town, paths: _paths)),
       onShop: wire == null ? null : () => _go(OpenShopPage(town: town, paths: _paths, wire: wire, onIn: _in)),
-      onCode: wire == null ? null : () => _go(CodePage(wire: wire, onIn: _in)),
+      onCode: wire == null ? null : _code,
     );
   }
 

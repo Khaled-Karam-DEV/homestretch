@@ -31,6 +31,7 @@ class DriverView extends StatefulWidget {
     this.extra,
     this.busy,
     this.atEnd,
+    this.onCode,
     super.key,
   });
 
@@ -50,6 +51,9 @@ class DriverView extends StatefulWidget {
   /// Called with true while the driver looks at a photo or a question.
   final ValueChanged<bool>? busy;
   final Widget? atEnd;
+
+  /// Where a new code from the shop is written, when this phone is not let in.
+  final VoidCallback? onCode;
 
   @override
   State<DriverView> createState() => _DriverViewState();
@@ -82,7 +86,9 @@ class _DriverViewState extends State<DriverView> {
 
   Future<void> _photograph(Order o) => _hold(() async {
     Uint8List? photo;
-    final place = widget.fix.value?.place;
+    // Where the van was a while ago says nothing about where the photo was taken.
+    final fix = widget.fix.value, age = fix == null ? null : widget.now().difference(fix.at);
+    final place = age != null && age < const Duration(minutes: 1) ? fix!.place : null;
     try {
       photo = await widget.takePhoto(o);
     } on NoCamera catch (e) {
@@ -129,8 +135,8 @@ class _DriverViewState extends State<DriverView> {
     listenable: widget.van,
     builder: (context, _) {
       final l = _load, r = l?.round;
-      if (l == null) return _Empty(widget: widget, ready: widget.van.ready);
-      if (r == null) return _Empty(widget: widget, ready: true);
+      if (l == null) return _Empty(widget: widget, ready: widget.van.ready, notices: _refusals(context));
+      if (r == null) return _Empty(widget: widget, ready: true, notices: _refusals(context));
       for (final k in widget.van.waiting) {
         if (k.act case final Deliver d) _photos[d.order] = d.photo;
       }
@@ -202,11 +208,18 @@ class _DriverViewState extends State<DriverView> {
   List<Widget> _notices(BuildContext context) {
     final van = widget.van, n = van.waiting.length;
     return [
-      if (van.shutOut)
-        const Notice(
-          'This phone is not with the shop any more. Ask for a new code.',
+      if (van.signedOut)
+        Notice(
+          'The sign-in ended${n == 0 ? '' : ', $n saved on this phone'}. Ask the shop for a new code.',
           bad: true,
           icon: Icons.no_accounts,
+          action: widget.onCode == null
+              ? null
+              : TextButton(
+                  style: TextButton.styleFrom(foregroundColor: Tone.paint),
+                  onPressed: widget.onCode,
+                  child: const Text('I have a code'),
+                ),
         )
       else if (!van.signal)
         Notice(
@@ -225,21 +238,25 @@ class _DriverViewState extends State<DriverView> {
                   child: Notice(words, icon: Icons.location_off),
                 ),
         ),
-      for (final k in van.refused) ...[
-        const SizedBox(height: Gap.s),
-        Notice(
-          _refusedWords(k),
-          bad: true,
-          icon: Icons.error_outline,
-          action: TextButton(
-            style: TextButton.styleFrom(foregroundColor: Tone.paint),
-            onPressed: () => _showRefused(context, k),
-            child: const Text('Look'),
-          ),
-        ),
-      ],
+      ..._refusals(context),
     ];
   }
+
+  List<Widget> _refusals(BuildContext context) => [
+    for (final k in widget.van.refused) ...[
+      const SizedBox(height: Gap.s),
+      Notice(
+        _refusedWords(k),
+        bad: true,
+        icon: Icons.error_outline,
+        action: TextButton(
+          style: TextButton.styleFrom(foregroundColor: Tone.paint),
+          onPressed: () => _showRefused(context, k),
+          child: const Text('Look'),
+        ),
+      ),
+    ],
+  ];
 
   Order? _orderOf(Kept k) => _load?.orders.where((o) => o.id == k.act.about).firstOrNull;
 
@@ -282,7 +299,7 @@ class _DriverViewState extends State<DriverView> {
         const SizedBox(height: Gap.m),
         WorkButton('Set off', () async {
           await _do(SetOff(r.id));
-          setState(() => _street = null);
+          if (mounted) setState(() => _street = null);
         }),
       ];
     } else if (next < 0) {
@@ -504,7 +521,8 @@ class PhotoCheck extends StatelessWidget {
 }
 
 class _Empty extends StatelessWidget {
-  const _Empty({required this.widget, required this.ready});
+  const _Empty({required this.widget, required this.ready, required this.notices});
+  final List<Widget> notices;
   final DriverView widget;
   final bool ready;
   @override
@@ -517,7 +535,7 @@ class _Empty extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (widget.van.shutOut)
-              Text('This phone is not with the shop any more', style: text.headlineMedium, textAlign: TextAlign.center)
+              ..._out(text)
             else if (!ready)
               Text('Looking for your round', style: text.bodyLarge)
             else ...[
@@ -532,10 +550,21 @@ class _Empty extends StatelessWidget {
               const SizedBox(height: Gap.m),
               WorkButton('Ask again', widget.van.refresh, quiet: true),
             ],
+            ...notices,
             ?widget.extra,
           ],
         ),
       ),
     );
   }
+
+  List<Widget> _out(TextTheme text) => [
+    Text('This phone is not with the shop any more', style: text.headlineMedium, textAlign: TextAlign.center),
+    const SizedBox(height: Gap.s),
+    Text(switch (widget.van.waiting.length) {
+      0 => 'To drive for a shop again, ask it for a new code.',
+      final n => 'Ask the shop for a new code. ${plural(n, 'thing')} you did on the round will be sent then.',
+    }, textAlign: TextAlign.center),
+    if (widget.onCode case final go?) ...[const SizedBox(height: Gap.m), WorkButton('I have a code', () async => go())],
+  ];
 }

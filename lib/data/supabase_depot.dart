@@ -17,12 +17,31 @@ class Wire {
 
   /// Any answer that is not one of the database's own is "later".
   Future<Object?> ask(String name, [Map<String, Object?>? params, Duration limit = const Duration(seconds: 15)]) async {
+    final had = client.auth.currentSession != null;
     try {
-      return await client.rpc<Object?>(name, params: params).timeout(limit);
+      try {
+        return await client.rpc<Object?>(name, params: params).timeout(limit);
+      } on PostgrestException catch (e) {
+        // The app judges its sign-in by the phone's clock, which can be wrong. The server knows.
+        if (!had || !_expired.contains(e.code)) rethrow;
+        await client.auth.refreshSession().timeout(limit);
+        return await client.rpc<Object?>(name, params: params).timeout(limit);
+      }
     } on Object catch (e) {
+      if (had && client.auth.currentSession == null) throw const SignedOut();
       throw Unreachable('$name: ${e.runtimeType}');
     }
   }
+
+  static const _expired = {'PGRST301', 'PGRST303', '401'};
+
+  /// For what only somebody signed in can ask.
+  void mustBeIn() {
+    if (client.auth.currentSession == null) throw const SignedOut();
+  }
+
+  /// Who this phone is to the server: 'owner', 'driver' or null.
+  Future<String?> role() async => (await map('whoami'))['role'] as String?;
 
   Future<Json> map(String name, [Map<String, Object?>? params, Duration limit = const Duration(seconds: 15)]) async {
     final v = await ask(name, params, limit);
@@ -77,8 +96,11 @@ class _News {
   late final _out = StreamController<void>.broadcast(onCancel: _stop);
   Stream<void> get stream => _out.stream;
 
+  String? _topic;
   void listen(String topic) {
-    if (_channel != null) return;
+    if (_topic == topic && _channel != null) return;
+    _stop(); // the shop has a new topic when somebody left
+    _topic = topic;
     _channel = _wire.client.channel(topic)
       ..onBroadcast(event: 'changed', callback: (_) => _out.add(null))
       ..subscribe((status, _) {
@@ -106,6 +128,8 @@ class SupabaseShop implements ShopDepot {
 
   @override
   Future<Board> board() async {
+    // Nothing waits on the shop's phone, so there is only one way on: its code.
+    if (_wire.client.auth.currentSession == null) throw const ShutOut();
     final b = Board.of(await _wire.read('board'));
     _news.listen('shop:${b.shop.feed}');
     return b;
@@ -121,7 +145,8 @@ class SupabaseShop implements ShopDepot {
   }
 
   @override
-  Future<(String?, Refusal?)> invite(String name) => _code('invite_driver', {'driver_name': name});
+  Future<(String?, Refusal?)> invite(String name, {String? driver}) =>
+      _code('invite_driver', {'driver_name': name, 'driver': driver});
   @override
   Future<(String?, Refusal?)> newCode() => _code('new_owner_code');
   @override
@@ -137,16 +162,23 @@ class SupabaseDriver implements DriverDepot {
 
   @override
   Future<Load> load() async {
+    _wire.mustBeIn();
     final l = Load.of(await _wire.read('my_round'));
     _news.listen('shop:${l.shop.feed}');
     return l;
   }
 
   @override
-  Future<Refusal?> act(DriverAct a) => _wire.act(a);
+  Future<Refusal?> act(DriverAct a) async {
+    _wire.mustBeIn();
+    final no = await _wire.act(a);
+    // It is the phone that is not let in, not the delivery. The delivery waits for a new code.
+    if (no == Refusal.notAllowed) throw const ShutOut();
+    return no;
+  }
+
   @override
-  Future<void> report(Place p, DateTime at) =>
-      _wire.map('report_place', {'at_lat': p.lat, 'at_lng': p.lng, 'seen': at.toUtc().toIso8601String()});
+  Future<void> report(Place p) => _wire.map('report_place', {'at_lat': p.lat, 'at_lng': p.lng});
 }
 
 class SupabaseCustomer implements CustomerDepot {

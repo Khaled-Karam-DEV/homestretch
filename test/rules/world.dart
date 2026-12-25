@@ -12,7 +12,7 @@ abstract class World {
 
   /// Null is yes.
   Future<Refusal?> act(String who, Act a);
-  Future<Refusal?> report(String who, Place p, DateTime at);
+  Future<Refusal?> report(String who, Place p);
   Future<Board> board();
   Future<Load> load(String who);
   Future<Tracking?> track(String token);
@@ -35,7 +35,7 @@ class LedgerWorld implements World {
   @override
   Future<Refusal?> act(String who, Act a) async => ledger.act(who, a);
   @override
-  Future<Refusal?> report(String who, Place p, DateTime at) async => ledger.reportPlace(who, p, at);
+  Future<Refusal?> report(String who, Place p) async => ledger.reportPlace(who, p);
   @override
   Future<Board> board() async => ledger.board();
   @override

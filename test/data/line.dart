@@ -11,7 +11,7 @@ class Line implements DriverDepot {
   Line(this.ledger, this.who);
   final Ledger ledger;
   final String who;
-  bool cut = false, loseAnswers = false;
+  bool cut = false, loseAnswers = false, letIn = true, signedIn = true;
   Completer<void>? hold;
   final heard = <String>[];
   final places = <Place>[];
@@ -23,15 +23,21 @@ class Line implements DriverDepot {
 
   @override
   Future<Load> load() async {
-    if (cut) throw const Unreachable();
+    _may();
     final l = ledger.load(who);
     await hold?.future;
     return l;
   }
 
+  void _may() {
+    if (cut) throw const Unreachable();
+    if (!signedIn) throw const SignedOut();
+    if (!letIn) throw const ShutOut();
+  }
+
   @override
   Future<Refusal?> act(DriverAct a) async {
-    if (cut) throw const Unreachable();
+    _may();
     heard.add(a.id);
     final no = ledger.act(who, a);
     if (loseAnswers) throw const Unreachable('no answer came');
@@ -39,7 +45,7 @@ class Line implements DriverDepot {
   }
 
   @override
-  Future<void> report(Place p, DateTime at) async {
+  Future<void> report(Place p) async {
     if (cut) throw const Unreachable();
     places.add(p);
   }

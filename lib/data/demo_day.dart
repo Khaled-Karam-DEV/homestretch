@@ -281,9 +281,9 @@ class DemoDriver implements DriverDepot {
   }
 
   @override
-  Future<void> report(Place p, DateTime at) async {
+  Future<void> report(Place p) async {
     _listenFirst();
-    if (_day.ledger.reportPlace(driver.id, p, at) == null) _day._changed();
+    if (_day.ledger.reportPlace(driver.id, p) == null) _day._changed();
   }
 }
 
@@ -304,7 +304,7 @@ class _DemoShop implements ShopDepot {
   @override
   Future<Uint8List?> photo(String order) async => _day.ledger.photo(order);
   @override
-  Future<(String?, Refusal?)> invite(String name) async => (null, Refusal.notAllowed);
+  Future<(String?, Refusal?)> invite(String name, {String? driver}) async => (null, Refusal.notAllowed);
   @override
   Future<(String?, Refusal?)> newCode() async => (null, Refusal.notAllowed);
   @override

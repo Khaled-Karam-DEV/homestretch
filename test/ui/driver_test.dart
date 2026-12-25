@@ -23,7 +23,9 @@ void main() {
   late Line line;
   late String order;
 
+  var codes = 0;
   Future<void> show(WidgetTester t, {TakePhoto? photo, String? noPlace}) async {
+    codes = 0;
     t.view
       ..physicalSize = const Size(393, 852)
       ..devicePixelRatio = 1;
@@ -53,6 +55,7 @@ void main() {
             fix: ValueNotifier<Fix?>(null),
             noPlace: ValueNotifier(noPlace),
             takePhoto: photo ?? (_) async => jpeg(),
+            onCode: () => codes++,
           ),
         ),
       ),
@@ -87,6 +90,29 @@ void main() {
     await t.pump(const Duration(milliseconds: 500));
     expect(find.textContaining('The shop said no'), findsNothing);
     expect(van.refused, isEmpty);
+    await leave(t);
+  });
+
+  testWidgets('a sign-in that ended, and a phone that was let go: both lead to a new code', (t) async {
+    await show(t);
+    line.signedIn = false;
+    await t.runAsync(() async {
+      await van.act(aDelivery(order, cash: 1000));
+      await van.send();
+    });
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('The sign-in ended, 1 saved on this phone'), findsOneWidget);
+    await t.tap(find.text('I have a code'));
+    line
+      ..signedIn = true
+      ..letIn = false;
+    await t.runAsync(van.send);
+    await t.pump(const Duration(milliseconds: 100));
+    expect(find.text('This phone is not with the shop any more'), findsOneWidget);
+    expect(find.textContaining('1 thing you did on the round will be sent then'), findsOneWidget);
+    await t.tap(find.text('I have a code'));
+    await t.pump(const Duration(milliseconds: 100));
+    expect(codes, 2);
     await leave(t);
   });
 

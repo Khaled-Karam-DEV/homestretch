@@ -6,7 +6,8 @@ import 'order.dart';
 import 'refusal.dart';
 
 class _Order {
-  _Order(this.a, this.number, this.token);
+  _Order(this.a, this.number, this.token, this.addedAt);
+  final DateTime addedAt;
   final AddOrder a;
   final int number;
   final String token;
@@ -26,6 +27,7 @@ class _Round {
   final Driver driver;
   DateTime? setOffAt, finishedAt;
   final takings = <String, int>{};
+  final broughtBack = <_Order>[];
 
   VanPlace? van;
 }
@@ -86,21 +88,31 @@ class Ledger {
     return o.finished ? Refusal.alreadyDone : then(o);
   }
 
-  static bool _text(String s, int most) => s.trim().isNotEmpty && s.trim().length <= most;
+  /// Counted in letters as the database counts them, not in halves of them.
+  static bool _text(String s, int most, {int least = 1}) {
+    final n = s.trim().runes.length;
+    return n >= least && n <= most;
+  }
+
   static bool _onEarth(Place p) => p.lat.abs() <= 90 && p.lng.abs() <= 180;
 
   Refusal? _add(AddOrder a) {
-    if (_orders.containsKey(a.order) || _orders.values.where((o) => !o.finished).length >= 500) return Refusal.badInput;
+    if (_orders.containsKey(a.order)) return Refusal.badInput;
+    final yesterday = now().subtract(const Duration(days: 1));
+    if (_orders.values.where((o) => !o.finished).length >= 500 ||
+        _orders.values.where((o) => o.addedAt.isAfter(yesterday)).length >= 300) {
+      return Refusal.tooMany;
+    }
     final fine =
         _text(a.customer, 60) &&
         _text(a.street, 60) &&
         _text(a.items, 200) &&
-        a.note.trim().length <= 140 && //
+        _text(a.note, 140, least: 0) && //
         a.cash >= 0 &&
         a.cash <= 500000 &&
         _onEarth(a.place);
     if (!fine) return Refusal.badInput;
-    _orders[a.order] = _Order(a, _next++, newId(random).replaceAll('-', ''));
+    _orders[a.order] = _Order(a, _next++, newId(random).replaceAll('-', ''), now());
     return null;
   }
 
@@ -173,6 +185,7 @@ class Ledger {
     Deliver() => _atTheDoor(who, a.order, (o, r) => _deliver(o, r, a)),
     BringBack() => _atTheDoor(who, a.order, (o, r) {
       o.returned = a.reason;
+      r.broughtBack.add(o);
       _unload(o);
       return null;
     }),
@@ -211,13 +224,12 @@ class Ledger {
     return null;
   }
 
-  Refusal? reportPlace(String who, Place p, DateTime at) {
+  Refusal? reportPlace(String who, Place p) {
     if (!_drivers.any((d) => d.id == who)) return Refusal.notAllowed;
     if (!_onEarth(p)) return Refusal.badInput;
     final r = _open(who);
     if (r?.setOffAt == null) return Refusal.notStarted;
-    final t = at.isAfter(now()) ? now() : at;
-    if (r!.van == null || r.van!.at.isBefore(t)) r.van = VanPlace(p, t);
+    r!.van = VanPlace(p, now());
     return null;
   }
 
@@ -282,6 +294,11 @@ class Ledger {
         : null;
     double round3(double v) => (v * 1000).roundToDouble() / 1000;
     final van = before == null ? null : r!.van;
+    // Near another door of the round it would show where somebody else lives.
+    final near =
+        before == 0 &&
+        van != null &&
+        ![..._stops(r!), ...r.broughtBack].any((x) => x != o && metres(van.place, x.a.place) < 150);
     return Tracking(
       shop: _shop,
       number: o.number,
@@ -297,11 +314,7 @@ class Ledger {
       takenAt: o.takenAt,
       van: van == null
           ? null
-          : VanPlace(
-              before == 0 ? van.place : Place(round3(van.place.lat), round3(van.place.lng)),
-              van.at,
-              exact: before == 0,
-            ),
+          : VanPlace(near ? van.place : Place(round3(van.place.lat), round3(van.place.lng)), van.at, exact: near),
     );
   }
 

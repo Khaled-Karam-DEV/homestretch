@@ -38,6 +38,7 @@ create table public.invites (
   code bytea primary key, -- only its SHA-256 is kept
   shop_id uuid not null references public.shops (id) on delete cascade,
   name text not null check (char_length(btrim(name)) between 1 and 60),
+  person_id uuid references public.people (id) on delete cascade, -- a new phone for a driver who is already here
   expires_at timestamptz not null default now() + interval '2 days',
   used_at timestamptz
 );
@@ -71,6 +72,7 @@ create table public.orders (
   check ((state in ('delivered', 'cancelled')) = (done_at is not null))
 );
 create index orders_of_shop on public.orders (shop_id, state);
+create index orders_lately on public.orders (shop_id, added_at);
 
 create table public.rounds (
   id uuid primary key default gen_random_uuid(),
@@ -168,6 +170,13 @@ language sql immutable set search_path = '' as $$
     + power((a_lng - b_lng) * 111195 * cos(radians((a_lat + b_lat) / 2)), 2)))::integer
 $$;
 
+-- Without the empty space around it, of every kind there is. btrim knows only one.
+create function private.clean(words text) returns text
+language sql immutable set search_path = '' as $$
+  select regexp_replace(coalesce(words, ''),
+    '^[\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+|[\s\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]+$', '', 'g')
+$$;
+
 -- A code people can read out loud: no 0, O, 1, I or L.
 create function private.new_code(letters integer) returns text
 language plpgsql volatile set search_path = '' as $$
@@ -204,6 +213,14 @@ language sql security definer set search_path = '' as $$
   select private.nudge('shop:' || s.feed) from public.shops s where s.id = shop
 $$;
 
+-- Whoever knew the old topic hears this once, asks again, and is told the new one, or nothing.
+create function private.new_feed(shop uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform private.nudge_shop(shop);
+  update public.shops set feed = gen_random_uuid() where id = shop;
+end $$;
+
 create function private.nudge_order(o uuid) returns void
 language sql security definer set search_path = '' as $$
   select private.nudge('order:' || encode(sha256(convert_to(x.token, 'UTF8')), 'hex')) from public.orders x where x.id = o
@@ -234,30 +251,39 @@ declare who uuid := (select auth.uid()); code text := private.new_code(20); shop
 begin
   if who is null then return '{"no":"not_allowed"}'; end if;
   if (private.me()).id is not null then return '{"no":"already_in"}'; end if;
-  if char_length(btrim(coalesce(shop_name, ''))) not between 1 and 60
-    or char_length(btrim(coalesce(owner_name, ''))) not between 1 and 60
+  if char_length(private.clean(shop_name)) not between 1 and 60
+    or char_length(private.clean(owner_name)) not between 1 and 60
     or at_lat is null or at_lng is null or at_lat not between -90 and 90 or at_lng not between -180 and 180 then
     return '{"no":"bad_input"}';
   end if;
   insert into public.shops (name, lat, lng, owner_code)
-    values (btrim(shop_name), at_lat, at_lng, private.hash(code)) returning id into shop;
-  insert into public.people (user_id, shop_id, role, name) values (who, shop, 'owner', btrim(owner_name));
+    values (private.clean(shop_name), at_lat, at_lng, private.hash(code)) returning id into shop;
+  insert into public.people (user_id, shop_id, role, name) values (who, shop, 'owner', private.clean(owner_name));
   return jsonb_build_object('ok', true, 'code', code);
 exception when unique_violation then
   return '{"no":"already_in"}';
 end $$;
 
-create function public.invite_driver(driver_name text) returns jsonb
+-- With [driver], the code gives a driver who is already here a new phone: their
+-- round goes on there, and the old phone is out.
+create function public.invite_driver(driver_name text, driver uuid default null) returns jsonb
 language plpgsql security definer set search_path = '' as $$
-declare me public.people := private.me(); code text := private.new_code(10);
+declare me public.people := private.me(); code text := private.new_code(10); called text := private.clean(driver_name);
 begin
   if me.id is null or me.role <> 'owner' then return '{"no":"not_allowed"}'; end if;
-  if char_length(btrim(coalesce(driver_name, ''))) not between 1 and 60 then return '{"no":"bad_input"}'; end if;
-  delete from public.invites where shop_id = me.shop_id and expires_at < now();
-  if (select count(*) from public.invites where shop_id = me.shop_id and used_at is null) >= 20 then
-    return '{"no":"wait"}';
+  if driver is not null then
+    select p.name into called from public.people p
+      where p.id = driver and p.shop_id = me.shop_id and p.role = 'driver' and p.left_at is null;
+    if called is null then return '{"no":"not_found"}'; end if;
   end if;
-  insert into public.invites (code, shop_id, name) values (private.hash(code), me.shop_id, btrim(driver_name));
+  if char_length(called) not between 1 and 60 then return '{"no":"bad_input"}'; end if;
+  -- A second code for the same person takes the place of the first.
+  delete from public.invites i where i.shop_id = me.shop_id and (i.expires_at < now()
+    or (i.used_at is null and i.name = called and i.person_id is not distinct from driver));
+  if (select count(*) from public.invites where shop_id = me.shop_id and used_at is null) >= 20 then
+    return '{"no":"too_many"}';
+  end if;
+  insert into public.invites (code, shop_id, name, person_id) values (private.hash(code), me.shop_id, called, driver);
   return jsonb_build_object('ok', true, 'code', code);
 end $$;
 
@@ -277,6 +303,12 @@ begin
   update public.invites i set used_at = now()
     where i.code = private.hash(use_code.code) and i.used_at is null and i.expires_at > now()
     returning * into found_invite;
+  if found_invite.person_id is not null then
+    update public.people p set user_id = who where p.id = found_invite.person_id and p.left_at is null;
+    if not found then return '{"no":"bad_code"}'; end if;
+    perform private.new_feed(found_invite.shop_id);
+    return '{"ok":true,"role":"driver"}';
+  end if;
   if found_invite.shop_id is not null then
     insert into public.people (user_id, shop_id, role, name) values (who, found_invite.shop_id, 'driver', found_invite.name);
     perform private.nudge_shop(found_invite.shop_id);
@@ -291,13 +323,17 @@ begin
   return '{"no":"bad_code"}';
 end $$;
 
--- A new long code, for when the old one was seen by someone. The old one stops working.
+-- A new long code, for when the old one was seen by someone. The old one stops
+-- working, and every other phone that opened the shop with it is out.
 create function public.new_owner_code() returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare me public.people := private.me(); code text := private.new_code(20);
 begin
   if me.id is null or me.role <> 'owner' then return '{"no":"not_allowed"}'; end if;
   update public.shops set owner_code = private.hash(code) where id = me.shop_id;
+  update public.people p set left_at = now()
+    where p.shop_id = me.shop_id and p.role = 'owner' and p.id <> me.id and p.left_at is null;
+  if found then perform private.new_feed(me.shop_id); end if;
   return jsonb_build_object('ok', true, 'code', code);
 end $$;
 
@@ -311,13 +347,15 @@ declare n integer;
 begin
   if me.role <> 'owner' then return 'not_allowed'; end if;
   if exists (select 1 from public.orders where id = (b ->> 'order')::uuid) then return 'bad_input'; end if;
-  if (select count(*) from public.orders o where o.shop_id = me.shop_id and o.state in ('shelf', 'loaded')) >= 500 then
-    return 'bad_input';
+  perform 1 from public.shops s where s.id = me.shop_id for update; -- or many at once would all count as the last
+  if (select count(*) from public.orders o where o.shop_id = me.shop_id and o.state in ('shelf', 'loaded')) >= 500
+    or (select count(*) from public.orders o where o.shop_id = me.shop_id and o.added_at > now() - interval '1 day') >= 300 then
+    return 'too_many';
   end if;
   update public.shops set next_number = next_number + 1 where id = me.shop_id returning next_number - 1 into n;
   insert into public.orders (id, shop_id, number, customer, street, note, items, lat, lng, cash_cents)
-    values ((b ->> 'order')::uuid, me.shop_id, n, btrim(b ->> 'customer'), btrim(b ->> 'street'),
-            btrim(coalesce(b ->> 'note', '')), btrim(b ->> 'items'), (b ->> 'lat')::float8, (b ->> 'lng')::float8,
+    values ((b ->> 'order')::uuid, me.shop_id, n, private.clean(b ->> 'customer'), private.clean(b ->> 'street'),
+            private.clean(b ->> 'note'), private.clean(b ->> 'items'), (b ->> 'lat')::float8, (b ->> 'lng')::float8,
             (b ->> 'cash')::integer);
   return null;
 end $$;
@@ -497,6 +535,7 @@ begin
   if d.id is null then return 'not_found'; end if;
   if exists (select 1 from public.rounds r where r.driver_id = d.id and r.finished_at is null) then return 'still_out'; end if;
   update public.people set left_at = now() where id = d.id;
+  perform private.new_feed(me.shop_id);
   return null;
 end $$;
 
@@ -542,22 +581,20 @@ begin
   return '{"ok":true}';
 end $$;
 
-create function public.report_place(at_lat float8, at_lng float8, seen timestamptz) returns jsonb
+create function public.report_place(at_lat float8, at_lng float8) returns jsonb
 language plpgsql security definer set search_path = '' as $$
 declare me public.people := private.me(); r uuid;
 begin
   if me.id is null or me.role <> 'driver' then return '{"no":"not_allowed"}'; end if;
-  if at_lat is null or at_lng is null or seen is null or at_lat not between -90 and 90 or at_lng not between -180 and 180 then
+  if at_lat is null or at_lng is null or at_lat not between -90 and 90 or at_lng not between -180 and 180 then
     return '{"no":"bad_input"}';
   end if;
   select x.id into r from public.rounds x where x.driver_id = me.id and x.finished_at is null and x.set_off_at is not null for share;
   if r is null then return '{"no":"not_started"}'; end if;
-  insert into public.vans as v (round_id, lat, lng, at) values (r, at_lat, at_lng, least(seen, now()))
-    on conflict (round_id) do update set lat = excluded.lat, lng = excluded.lng, at = excluded.at where v.at < excluded.at;
-  if found then
-    perform private.nudge_shop(me.shop_id);
-    perform private.nudge_round(r);
-  end if;
+  insert into public.vans as v (round_id, lat, lng, at) values (r, at_lat, at_lng, now()) -- the server's clock: a phone's can be wrong
+    on conflict (round_id) do update set lat = excluded.lat, lng = excluded.lng, at = excluded.at;
+  perform private.nudge_shop(me.shop_id);
+  perform private.nudge_round(r);
   return '{"ok":true}';
 end $$;
 
@@ -635,11 +672,12 @@ language sql stable security definer set search_path = '' as $$
   where o.token = link and char_length(link) = 32 and (o.done_at is null or o.done_at > now() - interval '30 days')
 $$;
 
--- What the customer sees. Never who the other doors are; and until theirs is the
--- next door, the van only to about 100 metres, so nobody's address can be read from it.
+-- What the customer sees. Never who the other doors are. The van only to about 100
+-- metres, until theirs is the next door and the van is well away from every other
+-- door of the round: otherwise it would show where the last customer lives.
 create function public.track(link text) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
-declare o public.orders := private.by_token(link); r public.rounds; s public.stops; before integer; near boolean;
+declare o public.orders := private.by_token(link); r public.rounds; s public.stops; before integer; near boolean; v public.vans;
 begin
   if o.id is null then return '{"no":"not_found"}'; end if;
   select * into s from public.stops x where x.order_id = o.id;
@@ -648,7 +686,12 @@ begin
     select count(*) into before from public.stops x join public.orders y on y.id = x.order_id
       where x.round_id = r.id and y.state = 'loaded' and x.position < s.position;
   end if;
-  near := coalesce(before = 0, false);
+  select * into v from public.vans x where x.round_id = r.id;
+  near := coalesce(before = 0, false) and v.round_id is not null and not exists (
+    select 1 from public.orders d
+    where d.id <> o.id and private.metres(v.lat, v.lng, d.lat, d.lng) < 150
+      and (d.id in (select x.order_id from public.stops x where x.round_id = r.id)
+        or d.id in (select x.order_id from public.returns x where x.round_id = r.id)));
   return jsonb_build_object(
     'shop', (select jsonb_build_object('name', p.name, 'lat', p.lat, 'lng', p.lng, 'now', now()) from public.shops p where p.id = o.shop_id),
     'number', o.number, 'customer', o.customer, 'street', o.street, 'items', o.items, 'cash', o.cash_cents,
@@ -656,10 +699,10 @@ begin
     'driver', case when o.state in ('loaded', 'delivered') then
       (select split_part(p.name, ' ', 1) from public.people p where p.id = r.driver_id) end,
     'taken', (select p.taken_at from public.proofs p where p.order_id = o.id),
-    'van', case when before is not null then (select jsonb_build_object(
+    'van', case when before is not null and v.round_id is not null then jsonb_build_object(
         'lat', case when near then v.lat else round(v.lat::numeric, 3)::float8 end,
         'lng', case when near then v.lng else round(v.lng::numeric, 3)::float8 end,
-        'at', v.at, 'exact', near) from public.vans v where v.round_id = r.id) end);
+        'at', v.at, 'exact', near) end);
 end $$;
 
 create function public.track_photo(link text) returns text
@@ -679,8 +722,8 @@ $$;
 revoke all on all functions in schema public, private from public, anon, authenticated;
 grant execute on function public.track(text), public.track_photo(text) to anon, authenticated;
 grant execute on function
-  public.open_shop(text, text, float8, float8), public.invite_driver(text), public.use_code(text),
-  public.new_owner_code(), public.act(uuid, text, jsonb), public.report_place(float8, float8, timestamptz),
+  public.open_shop(text, text, float8, float8), public.invite_driver(text, uuid), public.use_code(text),
+  public.new_owner_code(), public.act(uuid, text, jsonb), public.report_place(float8, float8),
   public.whoami(), public.board(), public.my_round(), public.photo(uuid)
   to authenticated;
 alter default privileges in schema public revoke all on tables from anon, authenticated;

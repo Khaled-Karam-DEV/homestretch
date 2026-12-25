@@ -31,8 +31,11 @@ class Van extends ChangeNotifier {
 
   bool get ready => _ready;
 
-  /// The shop does not let this phone in any more.
+  /// The shop does not let this phone in any more. Its round is forgotten; what waits to be sent is not.
   bool shutOut = false;
+
+  /// The sign-in ended. The driver can carry on, and needs a new code before anything is sent.
+  bool signedOut = false;
 
   /// False while nothing gets through. The driver can carry on.
   bool get signal => _signal;
@@ -88,15 +91,15 @@ class Van extends ChangeNotifier {
           _askAgain = true;
           continue;
         }
-        shutOut = false;
+        shutOut = signedOut = false;
         _shop = withLeftDoors(fresh, _shop);
         await _keep.saveLoad(_shop!);
         _heard();
       } while (_askAgain && !_closed);
     } on ShutOut {
-      shutOut = true;
-    } on Unreachable {
-      _lost();
+      await _out();
+    } on Unreachable catch (e) {
+      _lost(e);
     } finally {
       _ready = true;
       _asking = null;
@@ -138,8 +141,10 @@ class Van extends ChangeNotifier {
       final Refusal? no;
       try {
         no = await _depot.act(k.act);
-      } on Unreachable {
-        _lost();
+      } on ShutOut {
+        return _out();
+      } on Unreachable catch (e) {
+        _lost(e);
         if (!_sendAgain) return;
         _sendAgain = false;
         continue;
@@ -162,13 +167,22 @@ class Van extends ChangeNotifier {
 
   void _heard() {
     _tries = 0;
+    signedOut = false;
     if (_signal) return;
     _signal = true;
     _tell();
     unawaited(send());
   }
 
-  void _lost() {
+  Future<void> _out() async {
+    shutOut = true;
+    _shop = null;
+    await _keep.forgetLoad();
+    _tell();
+  }
+
+  void _lost(Unreachable why) {
+    signedOut = why is SignedOut;
     _signal = false;
     _tell();
     _again?.cancel();
@@ -188,9 +202,9 @@ class Van extends ChangeNotifier {
     if (_reported != null && f.at.difference(_reported!) < reportEvery) return;
     _reported = f.at;
     try {
-      await _depot.report(f.place, f.at);
-    } on Unreachable {
-      _lost();
+      await _depot.report(f.place);
+    } on Unreachable catch (e) {
+      _lost(e);
     }
   }
 
