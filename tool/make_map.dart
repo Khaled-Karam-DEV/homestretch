@@ -126,7 +126,8 @@ List<List<P>> _land(List<List<P>> pieces, P half) {
   final open = [
     for (final p in pieces) [...p],
   ];
-  for (var joined = true; joined;) {
+  var joined = true;
+  while (joined) {
     joined = false;
     outer:
     for (final a in open) {
